@@ -7,6 +7,7 @@ const TABS: [string, string][] = [
   ['requests', 'Requests'],
   ['games', 'Games'],
   ['slots', 'Sessions'],
+  ['playtest', 'Card Clash'],
   ['settings', 'Settings'],
 ];
 

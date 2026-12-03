@@ -266,3 +266,16 @@ bash /opt/gametronyx-scores/deploy/scores-admin.sh scores jerboa 30
 - `scores jerboa 30` lists recent scores with their numbers;
 - `hide 42 "test run"` takes score #42 off the board, and `unhide 42` puts it back.
 A season started this way is undone by the next deploy unless `server/seasons.json` says the same, so change seasons through the file.
+## Part I — Card Clash season (Dec 19 to Jan 2)
+
+What players see and how it works is in DESIGN §17. It runs on Gametronyx's own server and went live by itself when the PR merged: no SSH, no deploy step, no key to paste (it reuses the Resend key the accounts server already has). Steps for you, all in **Admin → Card Clash**:
+
+1. **Season page**: paste the permanent Discord invite (Discord server → Invite People → Edit invite link → Expire after: Never), check the dates and pitch, and write the intro (how players get the build). **Save season page**.
+2. **Welcome times and sessions**: add each 15-minute **Discord welcome** time, then the **play sessions**.
+3. **Add people**: paste the list.
+4. **Invite email**: check the wording, **Preview**, **Send test** to yourself, tap the button in your inbox, then **Send to N people**.
+5. When you're ready for people to pick sessions, the **Sign-in email**: test it, then **Send**. People who say yes later get it automatically.
+6. Watch the counts at the top, the People list (platforms, Discord names, who booked a welcome) and **Who** on each time.
+7. After Jan 2: untick **Season open**.
+
+If a red note at the top says email isn't switched on, the accounts server's `.env.production` has no `RESEND_API_KEY_GTX`; tell Claude.

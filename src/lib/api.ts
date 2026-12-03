@@ -109,6 +109,8 @@ interface RequestOptions {
   json?: unknown;
   form?: Record<string, string>;
   token?: string | null;
+  /** Another Gametronyx server, e.g. PLAYTEST_BASE (the scores server). Defaults to the accounts API. */
+  base?: string;
 }
 
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
@@ -125,7 +127,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
 
   let resp: Response;
   try {
-    resp = await fetch(`${API_BASE}/api${path}`, {
+    resp = await fetch(`${opts.base ?? API_BASE}/api${path}`, {
       method: opts.method ?? (body ? 'POST' : 'GET'),
       headers,
       body,

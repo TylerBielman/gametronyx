@@ -1,0 +1,406 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import EmailLinkForm from '../components/EmailLinkForm';
+import Modal from '../components/Modal';
+import { Notice, PageHeader, Panel, Spinner } from '../components/ui';
+import { ApiError } from '../lib/api';
+import {
+  loadSession,
+  playtestApi,
+  saveSession,
+  type Platform,
+  type SeasonPage,
+  type SeasonSlot,
+} from '../lib/playtestApi';
+import { dayLabel, lengthLabel, timeRange, whenLabel } from '../lib/time';
+import { SeatLine } from './Schedule';
+
+const PLATFORMS: [Platform, string][] = [
+  ['iphone', 'iPhone'],
+  ['android', 'Android'],
+  ['pc', 'PC'],
+];
+
+const slotTitle = (page: SeasonPage, slot: SeasonSlot) =>
+  slot.kind === 'welcome' ? `${page.game_name}: ${slot.duration_min}-min Discord welcome` : `${page.game_name} playtest`;
+
+function StepHead({ n, title, done }: { n: number; title: string; done?: boolean }) {
+  return (
+    <h2 className="mb-3 flex items-center gap-3 font-display text-lg uppercase tracking-wide">
+      <span
+        aria-hidden="true"
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-sm ${done ? 'bg-lcd text-lcd-ink' : 'bg-char text-fg-inverse'}`}
+      >
+        {done ? '✓' : n}
+      </span>
+      {title}
+    </h2>
+  );
+}
+
+function SlotList({
+  slots,
+  locked,
+  onPick,
+  onCancel,
+  empty,
+}: {
+  slots: SeasonSlot[];
+  locked: boolean;
+  onPick: (s: SeasonSlot) => void;
+  onCancel: (s: SeasonSlot) => void;
+  empty: string;
+}) {
+  if (slots.length === 0) return <p className="text-sm text-fg-3">{empty}</p>;
+  return (
+    <ul className="space-y-3">
+      {slots.map((slot) => {
+        const mine = slot.my_signup;
+        return (
+          <li key={slot.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-field p-3">
+            <div>
+              <p className="text-sm font-semibold text-fg">{dayLabel(slot.starts_at)}</p>
+              <p className="font-mono text-sm text-fg">{timeRange(slot.starts_at, slot.ends_at)}</p>
+              <p className="text-sm text-fg-2">
+                <SeatLine slot={slot} />
+              </p>
+            </div>
+            {mine ? (
+              <div className="flex items-center gap-2">
+                <span className={`btn ${mine.status === 'confirmed' ? 'cash' : 'ghost'} pointer-events-none`}>
+                  {mine.status === 'confirmed' ? 'Booked ✓' : `Waitlist #${mine.position}`}
+                </span>
+                <button type="button" className="btn ghost" onClick={() => onCancel(slot)} aria-label={`Cancel ${dayLabel(slot.starts_at)}`}>
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className={`btn ${slot.seats_left > 0 ? 'primary' : 'ghost'}`}
+                disabled={locked}
+                onClick={() => onPick(slot)}
+              >
+                {slot.seats_left > 0 ? 'Pick' : 'Waitlist'}
+              </button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: string; onSaved: (p: SeasonPage) => void }) {
+  const [platforms, setPlatforms] = useState<Platform[]>(page.me.platforms);
+  const [discord, setDiscord] = useState(page.me.discord_name ?? '');
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(next: { platforms?: Platform[]; discord_name?: string | null }) {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await playtestApi.saveMe(session, next));
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      {error && <Notice tone="error">{error}</Notice>}
+      <fieldset className="mb-4">
+        <legend className="mb-2 block font-display text-xs uppercase tracking-widest text-fg-2">I'll play on</legend>
+        <div className="flex flex-wrap gap-2">
+          {PLATFORMS.map(([key, label]) => {
+            const on = platforms.includes(key);
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={on}
+                disabled={busy}
+                className={`btn ${on ? 'cash' : 'ghost'}`}
+                onClick={() => {
+                  const next = on ? platforms.filter((p) => p !== key) : [...platforms, key];
+                  setPlatforms(next);
+                  void save({ platforms: next });
+                }}
+              >
+                {on ? '✓ ' : ''}
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save({ discord_name: discord.trim() || null });
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <label htmlFor="discord-name" className="mb-2 block font-display text-xs uppercase tracking-widest text-fg-2">
+            Discord username (optional)
+          </label>
+          <input
+            id="discord-name"
+            className="field-input"
+            value={discord}
+            maxLength={40}
+            autoCapitalize="none"
+            spellCheck={false}
+            onChange={(e) => {
+              setDiscord(e.target.value);
+              setSaved(false);
+            }}
+          />
+        </div>
+        <button type="submit" className="btn ghost" disabled={busy}>
+          Save
+        </button>
+      </form>
+      {saved && !busy && (
+        <p role="status" className="mt-2 text-sm text-ok">
+          Saved.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ConfirmSheet({
+  page,
+  slot,
+  session,
+  onClose,
+  onDone,
+}: {
+  page: SeasonPage;
+  slot: SeasonSlot;
+  session: string;
+  onClose: () => void;
+  onDone: (message: string, page: SeasonPage) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const moving = slot.kind === 'welcome' && page.has_welcome;
+
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await playtestApi.book(session, slot.id);
+      onDone(r.message, r.page);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not book that. Try again.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={slot.seats_left > 0 ? (moving ? 'Move your welcome here?' : 'Grab this seat?') : 'Join the waitlist?'} onClose={onClose}>
+      {error && <Notice tone="error">{error}</Notice>}
+      <dl className="mb-5 space-y-1 text-fg-2">
+        <div>
+          <dt className="sr-only">What</dt>
+          <dd className="font-display text-lg uppercase text-fg">{slotTitle(page, slot)}</dd>
+        </div>
+        <div>
+          <dt className="sr-only">When</dt>
+          <dd>{whenLabel(slot.starts_at, slot.ends_at)}</dd>
+        </div>
+        <div>
+          <dt className="sr-only">Length</dt>
+          <dd>{lengthLabel(slot.duration_min)} on Discord</dd>
+        </div>
+      </dl>
+      <p className="mb-6 text-sm text-fg-3">We'll email you the details, and a reminder with the Discord link 15 minutes before.</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" className="btn primary flex-1" onClick={confirm} disabled={busy}>
+          {busy ? 'Saving…' : slot.seats_left > 0 ? 'Confirm' : 'Join waitlist'}
+        </button>
+        <button type="button" className="btn ghost" onClick={onClose}>
+          Back
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function SignedOut({ slug, ended }: { slug: string; ended: boolean }) {
+  return (
+    <div className="mx-auto max-w-lg">
+      <PageHeader kicker="Playtest" title="Pick your sessions">
+        Use the button in your playtest email, or get a sign-in link here. There's no password.
+      </PageHeader>
+      {ended && <Notice>Your sign-in ended. Get a fresh link below.</Notice>}
+      <Panel>
+        <EmailLinkForm season={slug} />
+      </Panel>
+    </div>
+  );
+}
+
+/** /playtest/:slug — one playtest season (Card Clash): the required Discord welcome first, then the Discord
+ *  invite, how you'll play, and play sessions (DESIGN §17). Signed in by an emailed link, no account. */
+export default function PlaytestSeason() {
+  const { slug = '' } = useParams();
+  const [session, setSession] = useState(() => {
+    const s = loadSession();
+    return s && s.season === slug ? s.token : null;
+  });
+  const [ended, setEnded] = useState(false);
+  const [page, setPage] = useState<SeasonPage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<SeasonSlot | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    if (!session) return;
+    playtestApi
+      .me(session)
+      .then((p) => {
+        setPage(p);
+        setError(null);
+      })
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) {
+          saveSession(null);
+          setSession(null);
+          setEnded(true);
+        } else setError(err instanceof ApiError ? err.message : 'Could not load this playtest.');
+      });
+  }, [session]);
+  useEffect(load, [load]);
+
+  async function cancel(slot: SeasonSlot) {
+    if (!session) return;
+    setError(null);
+    setDone(null);
+    try {
+      setPage(await playtestApi.cancel(session, slot.id));
+      setDone('Cancelled.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not cancel. Try again.');
+    }
+  }
+
+  if (!session) return <SignedOut slug={slug} ended={ended} />;
+  if (error && !page) return <Notice tone="error">{error}</Notice>;
+  if (!page) return <Spinner label="Loading the playtest" />;
+
+  const locked = page.require_welcome && !page.has_welcome;
+  const booked = page.sessions.filter((s) => s.my_signup).length;
+  let step = 0;
+
+  return (
+    <div className="mx-auto max-w-2xl">
+      <PageHeader kicker={page.dates ? `Playtest season · ${page.dates}` : 'Playtest season'} title={page.game_name}>
+        {page.game_pitch}
+      </PageHeader>
+      {page.intro && (
+        <Panel className="mb-6">
+          <p className="whitespace-pre-line text-fg-2">{page.intro}</p>
+        </Panel>
+      )}
+      {done && <Notice tone="success">{done}</Notice>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {page.status !== 'active' ? (
+        <Panel>
+          <p className="text-fg-2">This playtest has finished. Thanks for playing!</p>
+        </Panel>
+      ) : (
+        <>
+          <p className="mb-6 text-sm text-fg-3">Times are in your time zone. You can change or cancel here any time.</p>
+
+          {page.require_welcome && (
+            <Panel className="mb-6">
+              <StepHead n={++step} title="Pick your Discord welcome" done={page.has_welcome} />
+              <p className="mb-4 text-sm text-fg-2">
+                A required 15 minutes on Discord: Tyler gets everyone set up and answers questions. Picking another time
+                moves your booking.
+              </p>
+              <SlotList
+                slots={page.welcome_slots}
+                locked={false}
+                onPick={setPicked}
+                onCancel={cancel}
+                empty="Welcome times are coming soon. Check back shortly."
+              />
+            </Panel>
+          )}
+
+          {page.discord_invite_url && (
+            <Panel className="mb-6">
+              <StepHead n={++step} title="Join the Discord" />
+              <p className="mb-4 text-sm text-fg-2">The welcome and every session happen there. Join now so you're ready.</p>
+              <a href={page.discord_invite_url} target="_blank" rel="noreferrer" className="btn primary w-full no-underline sm:w-auto">
+                Join the Discord ↗
+              </a>
+            </Panel>
+          )}
+
+          <Panel className="mb-6">
+            <StepHead n={++step} title="How you'll play" done={page.me.platforms.length > 0} />
+            <AboutYou page={page} session={session} onSaved={setPage} />
+          </Panel>
+
+          <Panel className="mb-6">
+            <StepHead n={++step} title="Pick play sessions" done={booked > 0} />
+            {locked ? (
+              <p className="mb-4 text-sm font-semibold text-red-text">Pick a welcome time first, then choose your sessions.</p>
+            ) : (
+              <p className="mb-4 text-sm text-fg-2">Choose as many as suit you.</p>
+            )}
+            <SlotList
+              slots={page.sessions}
+              locked={locked}
+              onPick={setPicked}
+              onCancel={cancel}
+              empty="Sessions are coming soon. Check back shortly."
+            />
+          </Panel>
+        </>
+      )}
+
+      <p className="text-sm text-fg-3">
+        Signed in as {page.me.email}.{' '}
+        <button
+          type="button"
+          className="underline"
+          onClick={() => {
+            void playtestApi.signOut(session).catch(() => undefined);
+            saveSession(null);
+            setSession(null);
+            setPage(null);
+          }}
+        >
+          Sign out
+        </button>
+      </p>
+
+      {picked && (
+        <ConfirmSheet
+          page={page}
+          slot={picked}
+          session={session}
+          onClose={() => setPicked(null)}
+          onDone={(message, next) => {
+            setPicked(null);
+            setPage(next);
+            setDone(message);
+            window.scrollTo(0, 0);
+          }}
+        />
+      )}
+    </div>
+  );
+}

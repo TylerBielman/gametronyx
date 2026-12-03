@@ -7,6 +7,8 @@ import type { Accounts, Player } from './accounts.js';
 import { findGame as lookup, gameOut, recentScores, saveGame, seasonsOf as seasons, setHidden, type GameRow } from './admin.js';
 import { boardFor, standings } from './board.js';
 import type { Db } from './db.js';
+import { playtestRoutes } from './playtest/routes.js';
+import type { PlaytestService } from './playtest/service.js';
 import { SlidingWindow } from './ratelimit.js';
 import { checkRun, parseRun, settingsMatch } from './rules.js';
 
@@ -18,17 +20,20 @@ export interface AppOptions {
   now?: () => Date;
   /** Posts per player per hour. A Jerboa run lasts minutes, so 30 leaves room for a queue of retries. */
   postsPerHour?: number;
+  /** Playtest seasons (DESIGN §17), served under /api/playtest. */
+  playtest?: PlaytestService;
 }
 
 const PREFIX = '/api/leaderboards';
 
-export function buildApp({ db, accounts, corsOrigins, logger = false, now = () => new Date(), postsPerHour = 30 }: AppOptions) {
-  const app = Fastify({ logger, bodyLimit: 16 * 1024 });
+export function buildApp({ db, accounts, corsOrigins, logger = false, now = () => new Date(), postsPerHour = 30, playtest }: AppOptions) {
+  // nginx on the box's loopback is the only proxy trusted, so request.ip is the visitor's address (playtest rate limits).
+  const app = Fastify({ logger, bodyLimit: 16 * 1024, trustProxy: '127.0.0.1' });
   const posts = new SlidingWindow(postsPerHour, 60 * 60 * 1000, () => now().getTime());
 
   void app.register(cors, {
     origin: corsOrigins,
-    methods: ['GET', 'POST', 'PUT', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
     maxAge: 600,
   });
@@ -79,6 +84,8 @@ export function buildApp({ db, accounts, corsOrigins, logger = false, now = () =
     const who = await accounts.identify(token);
     return who.ok ? who.player : null;
   }
+
+  if (playtest) playtestRoutes(app, { service: playtest, admin, now });
 
   app.get(`${PREFIX}/health`, async () => ({ ok: true }));
 

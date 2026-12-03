@@ -10,11 +10,14 @@
 #   - checks: root, Docker, the accounts API answering on 127.0.0.1:8001, DNS for scores.gametronyx.com;
 #   - builds the new image while the old one keeps serving;
 #   - copies server/ to /opt/gametronyx-scores (data/ is kept), with a safety copy of the scores database;
+#   - copies the playtest email key (RESEND_API_KEY_GTX) from the accounts API's env file into email.env (mode 600),
+#     so the key never sits in this repo and nobody has to paste it;
 #   - (re)starts the container and waits for it to be healthy;
-#   - installs the scores.gametronyx.com web server config and its HTTPS certificate;
+#   - installs the scores.gametronyx.com web server config and its HTTPS certificate, and makes sure the existing
+#     config also serves /api/playtest/ (playtest seasons, DESIGN §17);
 #   - checks everything.
 #
-# It never touches the accounts API, its database, NEWU or api.gametronyx.com.
+# It never changes the accounts API, its database, NEWU or api.gametronyx.com (it only reads the email key).
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -22,6 +25,8 @@ SRC="$REPO/server"
 DEST=/opt/gametronyx-scores
 HOST=scores.gametronyx.com
 VHOST=/etc/nginx/sites-available/$HOST
+SNIPPET=/etc/nginx/snippets/gametronyx-playtest.conf
+ACCOUNTS_ENV=/opt/efdungeon-accounts/backend/.env.production
 PORT=8004
 COMPOSE=(docker compose -f docker-compose.prod.yml)
 
@@ -68,6 +73,26 @@ tar -C "$STAGE" -cf - . | tar -C "$DEST" -xf -
 rm -rf "$STAGE"
 chown -R 1000:1000 "$DEST/data"  # the image runs as `node` (uid 1000)
 
+# Playtest email: the same Resend key and reply-to the accounts API uses. Read, never printed.
+envval() { [ -f "$ACCOUNTS_ENV" ] && grep -E "^$1=" "$ACCOUNTS_ENV" | tail -n 1 | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
+umask 077
+{
+  key="$(envval RESEND_API_KEY_GTX)"
+  [ -n "$key" ] && printf 'RESEND_API_KEY=%s\n' "$key"
+  reply="$(envval EMAIL_REPLY_TO)"
+  [ -n "$reply" ] && printf 'EMAIL_REPLY_TO=%s\n' "$reply"
+  from="$(envval EMAIL_FROM)"
+  [ -n "$from" ] && printf 'EMAIL_FROM=%s\n' "$from"
+  true
+} >"$DEST/email.env"
+umask 022
+chmod 600 "$DEST/email.env"
+if grep -q '^RESEND_API_KEY=' "$DEST/email.env"; then
+  echo "    playtest email key copied from the accounts API"
+else
+  echo "    WARNING: no RESEND_API_KEY_GTX in $ACCOUNTS_ENV, so playtest emails will be recorded but not sent"
+fi
+
 step "4/6 Start the leaderboard server"
 (cd "$DEST" && "${COMPOSE[@]}" up -d --build)
 for _ in $(seq 1 30); do healthy && break; sleep 1; done
@@ -75,8 +100,22 @@ healthy || { (cd "$DEST" && "${COMPOSE[@]}" logs --tail 40) || true; fail "the s
 echo "    up on 127.0.0.1:$PORT"
 
 step "5/6 $HOST (web server + HTTPS certificate)"
+install -D -m 644 "$SRC/deploy/nginx-playtest-snippet.conf" "$SNIPPET"
 if [ -f "$VHOST" ] && grep -q "managed by Certbot" "$VHOST"; then
   echo "    already installed with a certificate"
+  # Older installs predate /api/playtest/: add the snippet to the existing config, keeping a copy to roll back to.
+  if ! grep -q "gametronyx-playtest.conf" "$VHOST"; then
+    cp -p "$VHOST" "$VHOST.before-playtest"
+    sed -i 's|^\([[:space:]]*\)location /api/leaderboards/ {|\1include snippets/gametronyx-playtest.conf;\n\n&|' "$VHOST"
+    grep -q "gametronyx-playtest.conf" "$VHOST" || { mv "$VHOST.before-playtest" "$VHOST"; fail "couldn't add /api/playtest/ to $VHOST"; }
+    if ! nginx -t >/dev/null 2>&1; then
+      nginx -t || true
+      mv "$VHOST.before-playtest" "$VHOST"
+      fail "nginx rejected the /api/playtest/ addition, so the old config was put back"
+    fi
+    echo "    added /api/playtest/"
+  fi
+  systemctl reload nginx
 else
   install -m 644 "$SRC/deploy/nginx-scores-gametronyx.conf" "$VHOST"
   ln -sf "$VHOST" "/etc/nginx/sites-enabled/$HOST"
@@ -105,6 +144,8 @@ check "Jerboa's board is open" bash -c \
 check "browsers on gametronyx.com may call it" bash -c \
   "curl -fsS -o /dev/null -D - -X OPTIONS -H 'Origin: https://gametronyx.com' -H 'Access-Control-Request-Method: POST' \
    --resolve $HOST:443:127.0.0.1 https://$HOST/api/leaderboards/jerboa/scores | grep -qi '^access-control-allow-origin: https://gametronyx.com'"
+check "playtest seasons answer at https://$HOST/api/playtest/" bash -c \
+  "curl -sS -o /dev/null -w '%{http_code}' --resolve $HOST:443:127.0.0.1 https://$HOST/api/playtest/me | grep -q '^401$'"
 check "the accounts API still answers" curl -fsS http://127.0.0.1:8001/api/health
 
 trap - ERR

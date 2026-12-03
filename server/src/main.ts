@@ -6,11 +6,15 @@ import { buildApp } from './app.js';
 import { backupIfDue } from './backup.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
+import { resendTransport, sendDue } from './playtest/email.js';
+import { playtestService } from './playtest/service.js';
 
 const config = loadConfig();
 mkdirSync(config.dataDir, { recursive: true });
 const db = openDb(join(config.dataDir, 'scores.db'));
-const app = buildApp({ db, accounts: accountsClient(config.accountsApi), corsOrigins: config.corsOrigins, logger: true });
+const playtest = playtestService(db, { site: config.siteUrl, api: config.publicUrl });
+const app = buildApp({ db, accounts: accountsClient(config.accountsApi), corsOrigins: config.corsOrigins, logger: true, playtest });
+const transport = config.email.apiKey ? resendTransport(config.email) : null;
 
 const backup = () => {
   try {
@@ -22,6 +26,18 @@ const backup = () => {
 backup();
 setInterval(backup, 6 * 60 * 60 * 1000).unref();
 
+// Playtest email: the "starts in 15 minutes" notes, then whatever is queued (DESIGN §17).
+const mail = async () => {
+  try {
+    playtest.queueStartingSoon();
+    const sent = await sendDue(db, transport);
+    if (sent.sent || sent.failed || sent.retry) app.log.info(sent, 'playtest email');
+  } catch (error) {
+    app.log.error(error, 'playtest email failed');
+  }
+};
+setInterval(() => void mail(), 30 * 1000).unref();
+
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
     void app.close().then(() => {
@@ -32,4 +48,4 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 }
 
 await app.listen({ host: config.host, port: config.port });
-app.log.info({ accountsApi: config.accountsApi, origins: config.corsOrigins }, 'leaderboard server ready');
+app.log.info({ accountsApi: config.accountsApi, origins: config.corsOrigins, email: transport ? 'resend' : 'disabled' }, 'server ready');

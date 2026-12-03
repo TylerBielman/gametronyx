@@ -3,3 +3,4 @@ dist
 data
 tests
 deploy
+email.env

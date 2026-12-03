@@ -4,16 +4,19 @@ import react from '@vitejs/plugin-react';
 // Dev: VITE_API_BASE is empty (.env.development), so the site calls /api on
 // its own origin and Vite proxies it to a local API (backend/ in EFdungeon:
 // `uvicorn app.main:app --port 8000`). Production builds call
-// https://api.gametronyx.com directly (.env.production).
+// https://api.gametronyx.com directly (.env.production). Playtest seasons live on gametronyx's own server
+// (server/, `npm run dev` there on 8004); production calls https://scores.gametronyx.com.
 export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
+      '/api/playtest': 'http://127.0.0.1:8004',
       '/api': 'http://127.0.0.1:8000',
     },
   },
   preview: {
     proxy: {
+      '/api/playtest': 'http://127.0.0.1:8004',
       '/api': 'http://127.0.0.1:8000',
     },
   },

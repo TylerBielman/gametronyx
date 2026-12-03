@@ -1,0 +1,201 @@
+// Playtest seasons (Card Clash, DESIGN §17) on gametronyx's own server (server/, scores.gametronyx.com).
+// Playtesters never make a Gametronyx account: an emailed sign-in link gives them a season session, kept here.
+// Admin calls use the admin's normal Gametronyx token; that server asks the accounts API who it is.
+import { request, type Slot } from './api';
+
+const configured = import.meta.env.VITE_PLAYTEST_BASE as string | undefined;
+export const PLAYTEST_BASE = (configured ?? 'https://scores.gametronyx.com').replace(/\/$/, '');
+
+export type Platform = 'iphone' | 'android' | 'pc';
+
+export interface SeasonSlot extends Slot {
+  kind: 'welcome' | 'session';
+}
+
+/** What a signed-in playtester sees on /playtest/:slug. */
+export interface SeasonPage {
+  slug: string;
+  name: string;
+  dates: string;
+  intro: string;
+  game_name: string;
+  game_pitch: string;
+  status: 'active' | 'closed';
+  require_welcome: boolean;
+  has_welcome: boolean;
+  /** Shown once the welcome is booked. */
+  discord_invite_url: string | null;
+  me: { name: string | null; email: string; platforms: Platform[]; discord_name: string | null };
+  welcome_slots: SeasonSlot[];
+  sessions: SeasonSlot[];
+}
+
+export interface InterestResult {
+  season: string;
+  game: string;
+  dates: string;
+  already: boolean;
+  signin_sent: boolean;
+  signin_launched: boolean;
+}
+
+const SESSION_KEY = 'gtx_playtest_session_v1';
+
+export interface PlaytestSession {
+  season: string;
+  token: string;
+}
+
+export function loadSession(): PlaytestSession | null {
+  try {
+    const raw = window.localStorage.getItem(SESSION_KEY);
+    const parsed = raw ? (JSON.parse(raw) as PlaytestSession) : null;
+    return parsed && typeof parsed.token === 'string' && typeof parsed.season === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(session: PlaytestSession | null): void {
+  try {
+    if (session) window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    else window.localStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* this tab only, then */
+  }
+}
+
+const base = PLAYTEST_BASE;
+
+export const playtestApi = {
+  interest: (token: string) => request<InterestResult>('/playtest/interest', { json: { token }, base }),
+  unsubscribe: (token: string) => request<{ ok: boolean; season: string }>('/playtest/unsubscribe', { json: { token }, base }),
+  requestLink: (season: string, email: string) =>
+    request<{ ok: boolean }>(`/playtest/seasons/${encodeURIComponent(season)}/link`, { json: { email }, base }),
+  redeem: (token: string, timezone: string | null) =>
+    request<{ session: string; season: string }>('/playtest/redeem', { json: { token, timezone }, base }),
+  me: (session: string) => request<SeasonPage>('/playtest/me', { token: session, base }),
+  saveMe: (session: string, patch: { platforms?: Platform[]; discord_name?: string | null }) =>
+    request<SeasonPage>('/playtest/me', { method: 'PUT', json: patch, token: session, base }),
+  book: (session: string, slotId: number) =>
+    request<{ slot: SeasonSlot; message: string; page: SeasonPage }>(`/playtest/slots/${slotId}/book`, {
+      method: 'POST',
+      token: session,
+      base,
+    }),
+  cancel: (session: string, slotId: number) =>
+    request<SeasonPage>(`/playtest/slots/${slotId}/book`, { method: 'DELETE', token: session, base }),
+  signOut: (session: string) => request<{ ok: boolean }>('/playtest/sign-out', { method: 'POST', token: session, base }),
+};
+
+// --- admin ------------------------------------------------------------------------------------------------------
+
+export type EmailKind = 'invite' | 'signin';
+
+export interface SeasonCopy {
+  invite_subject: string;
+  invite_heading: string;
+  invite_body: string;
+  invite_button: string;
+  signin_subject: string;
+  signin_heading: string;
+  signin_body: string;
+  signin_button: string;
+}
+
+export interface AdminSeason extends SeasonCopy {
+  slug: string;
+  name: string;
+  game_name: string;
+  dates: string;
+  pitch: string;
+  intro: string;
+  status: 'active' | 'closed';
+  require_welcome: boolean;
+  discord_invite: string | null;
+  bulk_daily_limit: number;
+  signin_launched_at: string | null;
+  stats: {
+    people: number;
+    invite_due: number;
+    invited: number;
+    interested: number;
+    signin_due: number;
+    signed_in: number;
+    unsubscribed: number;
+    with_welcome: number;
+  };
+  email: { pending: number; failed: number; disabled: number; bulk_sent_last_day: number };
+}
+
+export interface SeasonPerson {
+  id: number;
+  email: string;
+  name: string | null;
+  source: string;
+  invite_sent_at: string | null;
+  interested_at: string | null;
+  signin_sent_at: string | null;
+  first_signin_at: string | null;
+  unsubscribed_at: string | null;
+  platforms: Platform[];
+  discord_name: string | null;
+  welcome_at: string | null;
+  sessions: number;
+}
+
+export interface AdminSlot extends SeasonSlot {
+  channel: string | null;
+  notes: string | null;
+}
+
+export interface SlotInput {
+  kind?: 'welcome' | 'session';
+  starts_at?: string;
+  duration_min?: number;
+  capacity?: number;
+  channel?: string | null;
+  notes?: string | null;
+  status?: 'open' | 'draft';
+}
+
+export interface RosterEntry {
+  id: number;
+  status: 'confirmed' | 'waitlisted';
+  person_id: number;
+  name: string | null;
+  email: string;
+  discord_name: string | null;
+  platforms: Platform[];
+}
+
+const A = (slug: string) => `/playtest/admin/seasons/${encodeURIComponent(slug)}`;
+
+export const seasonAdmin = {
+  season: (t: string, slug: string) => request<AdminSeason>(A(slug), { token: t, base }),
+  update: (t: string, slug: string, patch: Partial<Omit<AdminSeason, 'stats' | 'email'>>) =>
+    request<AdminSeason>(A(slug), { method: 'PATCH', json: patch, token: t, base }),
+  people: (t: string, slug: string) => request<SeasonPerson[]>(`${A(slug)}/people`, { token: t, base }),
+  addPeople: (t: string, slug: string, text: string, interested: boolean) =>
+    request<{ added: number; already: number; invalid: string[] }>(`${A(slug)}/people`, {
+      json: { text, interested },
+      token: t,
+      base,
+    }),
+  removePerson: (t: string, slug: string, id: number) =>
+    request<{ ok: boolean }>(`${A(slug)}/people/${id}`, { method: 'DELETE', token: t, base }),
+  preview: (t: string, slug: string, kind: EmailKind) =>
+    request<{ subject: string; html: string; text: string }>(`${A(slug)}/preview/${kind}`, { token: t, base }),
+  test: (t: string, slug: string, kind: EmailKind, to: string) =>
+    request<{ ok: boolean; to: string }>(`${A(slug)}/test/${kind}`, { json: { to }, token: t, base }),
+  send: (t: string, slug: string, kind: EmailKind, expected: number) =>
+    request<{ queued: number; season: AdminSeason }>(`${A(slug)}/send`, { json: { kind, expected }, token: t, base }),
+  slots: (t: string, slug: string) => request<AdminSlot[]>(`${A(slug)}/slots`, { token: t, base }),
+  addSlot: (t: string, slug: string, input: SlotInput) =>
+    request<AdminSlot>(`${A(slug)}/slots`, { json: input, token: t, base }),
+  editSlot: (t: string, slug: string, id: number, input: SlotInput) =>
+    request<AdminSlot>(`${A(slug)}/slots/${id}`, { method: 'PATCH', json: input, token: t, base }),
+  cancelSlot: (t: string, slug: string, id: number) =>
+    request<{ ok: boolean }>(`${A(slug)}/slots/${id}`, { method: 'DELETE', token: t, base }),
+  roster: (t: string, slug: string, id: number) => request<RosterEntry[]>(`${A(slug)}/slots/${id}/roster`, { token: t, base }),
+};

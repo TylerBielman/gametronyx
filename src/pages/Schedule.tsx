@@ -65,7 +65,7 @@ export function ScheduleMenu() {
   );
 }
 
-function SeatLine({ slot }: { slot: Slot }) {
+export function SeatLine({ slot }: { slot: Slot }) {
   if (slot.seats_left > 0) {
     return (
       <span className="text-ok">

@@ -1,0 +1,799 @@
+// Playtest seasons (docs/DESIGN.md §17): Tyler's list of people, the two one-button emails, passwordless
+// sign-in and session booking with a required Discord welcome first. Playtesters never make a Gametronyx account:
+// each person on a season's list signs in with emailed links, and their session is a random token stored hashed.
+import { createHash, randomBytes } from 'node:crypto';
+import type { Db } from '../db.js';
+import { enqueue, groupMail, noticeMail, signinLinkMail, bulkSentLastDay, type Mail } from './email.js';
+
+export class PlaytestError extends Error {
+  constructor(
+    public statusCode: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface SeasonRow {
+  slug: string;
+  name: string;
+  game_name: string;
+  dates: string;
+  pitch: string;
+  intro: string;
+  status: 'active' | 'closed';
+  require_welcome: number;
+  discord_invite: string | null;
+  bulk_daily_limit: number;
+  invite_subject: string;
+  invite_heading: string;
+  invite_body: string;
+  invite_button: string;
+  signin_subject: string;
+  signin_heading: string;
+  signin_body: string;
+  signin_button: string;
+  signin_launched_at: string | null;
+  created_at: string;
+}
+
+export interface PersonRow {
+  id: number;
+  season: string;
+  email: string;
+  email_lc: string;
+  name: string | null;
+  source: string;
+  invite_sent_at: string | null;
+  interested_at: string | null;
+  signin_sent_at: string | null;
+  first_signin_at: string | null;
+  unsubscribed_at: string | null;
+  platforms: string;
+  discord_name: string | null;
+  timezone: string | null;
+  created_at: string;
+}
+
+export interface SlotRow {
+  id: number;
+  season: string;
+  kind: 'session' | 'welcome';
+  starts_at: string;
+  duration_min: number;
+  capacity: number;
+  channel: string | null;
+  notes: string | null;
+  status: 'open' | 'draft' | 'cancelled';
+  created_at: string;
+}
+
+interface SignupRow {
+  id: number;
+  slot_id: number;
+  person_id: number;
+  status: 'confirmed' | 'waitlisted' | 'cancelled';
+  created_at: string;
+  promoted_at: string | null;
+  cancelled_at: string | null;
+  join_sent_at: string | null;
+}
+
+export type EmailKind = 'invite' | 'signin';
+export const EMAIL_KINDS: EmailKind[] = ['invite', 'signin'];
+export const PLATFORMS = ['iphone', 'android', 'pc'] as const;
+
+const DAY = 86_400_000;
+export const TTL = {
+  interest: 90 * DAY,
+  unsubscribe: 365 * DAY,
+  /** The sign-in link in the season's second email: it has to last until people get round to it. */
+  groupSignin: 21 * DAY,
+  /** A link asked for on the site. */
+  signin: DAY,
+  session: 90 * DAY,
+};
+
+const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+
+export interface Urls {
+  /** The public site, e.g. https://gametronyx.com */
+  site: string;
+  /** This server, e.g. https://scores.gametronyx.com (for the one-click unsubscribe POST). */
+  api: string;
+}
+
+export function playtestService(db: Db, urls: Urls, now: () => Date = () => new Date()) {
+  const iso = () => now().toISOString();
+  const tx = <T>(fn: () => T): T => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = fn();
+      db.exec('COMMIT');
+      return out;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  };
+
+  // --- tokens ------------------------------------------------------------------------------------------------
+
+  function mint(kind: string, personId: number, ttlMs: number): string {
+    const token = randomBytes(24).toString('base64url');
+    db.prepare('INSERT INTO pt_tokens (hash, kind, person_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)').run(
+      hash(token), kind, personId, new Date(now().getTime() + ttlMs).toISOString(), iso(),
+    );
+    return token;
+  }
+
+  function personFor(token: unknown, kind: string): PersonRow | null {
+    if (typeof token !== 'string' || token.length < 10 || token.length > 200) return null;
+    const row = db
+      .prepare(
+        `SELECT p.* FROM pt_tokens t JOIN pt_people p ON p.id = t.person_id WHERE t.hash = ? AND t.kind = ? AND t.expires_at > ?`,
+      )
+      .get(hash(token), kind, iso()) as PersonRow | undefined;
+    return row ?? null;
+  }
+
+  // --- seasons and people --------------------------------------------------------------------------------------
+
+  function season(slug: string): SeasonRow {
+    const row = db.prepare('SELECT * FROM pt_seasons WHERE slug = ?').get(slug) as SeasonRow | undefined;
+    if (!row) throw new PlaytestError(404, 'No such playtest.');
+    return row;
+  }
+
+  const personById = (id: number) => db.prepare('SELECT * FROM pt_people WHERE id = ?').get(id) as PersonRow | undefined;
+
+  const interestUrl = (p: PersonRow) => `${urls.site}/im-in#t=${mint('interest', p.id, TTL.interest)}`;
+  const signinUrl = (p: PersonRow, ttl: number) => `${urls.site}/signin#t=${mint('signin', p.id, ttl)}`;
+  function unsubscribeLinks(p: PersonRow) {
+    const token = mint('unsubscribe', p.id, TTL.unsubscribe);
+    return { page: `${urls.site}/unsubscribe#t=${token}`, post: `${urls.api}/api/playtest/unsubscribe/one-click?t=${token}` };
+  }
+
+  function copyFor(s: SeasonRow, kind: EmailKind) {
+    return kind === 'invite'
+      ? { subject: s.invite_subject, heading: s.invite_heading, body: s.invite_body, button: s.invite_button }
+      : { subject: s.signin_subject, heading: s.signin_heading, body: s.signin_body, button: s.signin_button };
+  }
+
+  function seasonMail(s: SeasonRow, kind: EmailKind, p: PersonRow): Mail {
+    const url = kind === 'invite' ? interestUrl(p) : signinUrl(p, TTL.groupSignin);
+    return groupMail({ to: p.email, name: p.name, season: s.name, ...copyFor(s, kind), url, unsubscribe: unsubscribeLinks(p) });
+  }
+
+  function queueSeasonMail(s: SeasonRow, kind: EmailKind, p: PersonRow, bulk: boolean) {
+    enqueue(db, seasonMail(s, kind, p), `season_${kind}`, iso(), bulk);
+    db.prepare(`UPDATE pt_people SET ${kind}_sent_at = ? WHERE id = ?`).run(iso(), p.id);
+  }
+
+  function due(s: SeasonRow, kind: EmailKind): PersonRow[] {
+    const where =
+      kind === 'invite' ? 'invite_sent_at IS NULL AND interested_at IS NULL' : 'interested_at IS NOT NULL AND signin_sent_at IS NULL';
+    return db
+      .prepare(`SELECT * FROM pt_people WHERE season = ? AND unsubscribed_at IS NULL AND ${where} ORDER BY id`)
+      .all(s.slug) as unknown as PersonRow[];
+  }
+
+  // --- slots ---------------------------------------------------------------------------------------------------
+
+  const endsAt = (slot: SlotRow) => new Date(new Date(slot.starts_at).getTime() + slot.duration_min * 60_000).toISOString();
+
+  function counts(slotId: number) {
+    return db
+      .prepare(
+        `SELECT SUM(status = 'confirmed') AS confirmed, SUM(status = 'waitlisted') AS waitlisted FROM pt_signups WHERE slot_id = ?`,
+      )
+      .get(slotId) as { confirmed: number | null; waitlisted: number | null };
+  }
+
+  function liveSignup(slotId: number, personId: number): SignupRow | undefined {
+    return db
+      .prepare(`SELECT * FROM pt_signups WHERE slot_id = ? AND person_id = ? AND status IN ('confirmed', 'waitlisted')`)
+      .get(slotId, personId) as SignupRow | undefined;
+  }
+
+  function position(signup: SignupRow): number | null {
+    if (signup.status !== 'waitlisted') return null;
+    const row = db
+      .prepare(`SELECT COUNT(*) AS n FROM pt_signups WHERE slot_id = ? AND status = 'waitlisted' AND id <= ?`)
+      .get(signup.slot_id, signup.id) as { n: number };
+    return row.n;
+  }
+
+  function slotOut(s: SeasonRow, slot: SlotRow, personId: number | null) {
+    const c = counts(slot.id);
+    const confirmed = c.confirmed ?? 0;
+    const mine = personId ? liveSignup(slot.id, personId) : undefined;
+    return {
+      id: slot.id,
+      game_slug: s.slug,
+      game_name: s.game_name,
+      kind: slot.kind,
+      starts_at: slot.starts_at,
+      ends_at: endsAt(slot),
+      duration_min: slot.duration_min,
+      capacity: slot.capacity,
+      seats_left: Math.max(0, slot.capacity - confirmed),
+      waitlist_count: c.waitlisted ?? 0,
+      status: slot.status,
+      my_signup: mine ? { id: mine.id, status: mine.status, position: position(mine), remind_4h: false } : null,
+    };
+  }
+
+  function upcomingSlots(slug: string, kind: SlotRow['kind'] | null): SlotRow[] {
+    // Sessions stay listed until they end, so someone running late can still see the time.
+    const cutoff = iso();
+    return (
+      db
+        .prepare(`SELECT * FROM pt_slots WHERE season = ? AND status = 'open' ${kind ? 'AND kind = ?' : ''} ORDER BY starts_at, id`)
+        .all(...(kind ? [slug, kind] : [slug])) as unknown as SlotRow[]
+    ).filter((slot) => endsAt(slot) > cutoff);
+  }
+
+  function liveWelcome(personId: number): SignupRow | undefined {
+    return db
+      .prepare(
+        `SELECT g.* FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
+         WHERE g.person_id = ? AND s.kind = 'welcome' AND g.status IN ('confirmed', 'waitlisted') AND s.status != 'cancelled'
+         ORDER BY g.id DESC LIMIT 1`,
+      )
+      .get(personId) as SignupRow | undefined;
+  }
+
+  function liveSessionCount(personId: number): number {
+    return (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
+           WHERE g.person_id = ? AND s.kind = 'session' AND g.status IN ('confirmed', 'waitlisted') AND s.status != 'cancelled'`,
+        )
+        .get(personId) as { n: number }
+    ).n;
+  }
+
+  const fmtWhen = (slot: SlotRow, tz: string | null) => {
+    const opts: Intl.DateTimeFormatOptions = {
+      weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+    };
+    try {
+      return new Date(slot.starts_at).toLocaleString('en-US', { ...opts, timeZone: tz || 'UTC' });
+    } catch {
+      return new Date(slot.starts_at).toLocaleString('en-US', { ...opts, timeZone: 'UTC' });
+    }
+  };
+
+  const slotLabel = (s: SeasonRow, slot: SlotRow) =>
+    slot.kind === 'welcome' ? `${s.game_name}: 15-min Discord welcome` : `${s.game_name} playtest session`;
+
+  function calendarUrl(s: SeasonRow, slot: SlotRow) {
+    const stamp = (d: string) => d.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const q = new URLSearchParams({
+      action: 'TEMPLATE',
+      text: slotLabel(s, slot),
+      dates: `${stamp(slot.starts_at)}/${stamp(endsAt(slot))}`,
+      details: `On Discord. Details: ${urls.site}/playtest/${s.slug}`,
+    });
+    return `https://calendar.google.com/calendar/render?${q.toString()}`;
+  }
+
+  function notify(s: SeasonRow, p: PersonRow, slot: SlotRow, subject: string, lead: string) {
+    enqueue(
+      db,
+      noticeMail(p.email, subject, p.name, [
+        lead,
+        `${slotLabel(s, slot)}\n${fmtWhen(slot, p.timezone)} (${slot.duration_min} minutes)`,
+        s.discord_invite ? `Discord: ${s.discord_invite}` : '',
+        `Add it to your calendar: ${calendarUrl(s, slot)}`,
+        `Change or cancel: ${urls.site}/playtest/${s.slug}`,
+      ]),
+      'season_notice',
+      iso(),
+    );
+  }
+
+  /** Fill open seats from the waitlist, oldest first, and tell each person promoted. */
+  function promote(s: SeasonRow, slot: SlotRow) {
+    for (;;) {
+      if ((counts(slot.id).confirmed ?? 0) >= slot.capacity) return;
+      const next = db
+        .prepare(`SELECT * FROM pt_signups WHERE slot_id = ? AND status = 'waitlisted' ORDER BY id LIMIT 1`)
+        .get(slot.id) as SignupRow | undefined;
+      if (!next) return;
+      db.prepare(`UPDATE pt_signups SET status = 'confirmed', promoted_at = ? WHERE id = ?`).run(iso(), next.id);
+      const p = personById(next.person_id);
+      if (p) notify(s, p, slot, `A seat opened: ${slotLabel(s, slot)}`, "Good news: a seat opened up and it's yours.");
+    }
+  }
+
+  function cancelSignup(s: SeasonRow, slot: SlotRow, signup: SignupRow) {
+    db.prepare(`UPDATE pt_signups SET status = 'cancelled', cancelled_at = ? WHERE id = ?`).run(iso(), signup.id);
+    if (signup.status === 'confirmed') promote(s, slot);
+  }
+
+  function slotFor(s: SeasonRow, id: number): SlotRow {
+    const slot = db.prepare('SELECT * FROM pt_slots WHERE id = ? AND season = ?').get(id, s.slug) as SlotRow | undefined;
+    if (!slot) throw new PlaytestError(404, 'No such session.');
+    return slot;
+  }
+
+  // --- what a playtester sees ----------------------------------------------------------------------------------
+
+  function page(p: PersonRow) {
+    const s = season(p.season);
+    const welcome = liveWelcome(p.id);
+    return {
+      slug: s.slug,
+      name: s.name,
+      dates: s.dates,
+      intro: s.intro,
+      game_name: s.game_name,
+      game_pitch: s.pitch,
+      status: s.status,
+      require_welcome: !!s.require_welcome,
+      has_welcome: !!welcome,
+      // The invite is shown once the welcome is booked, so everyone arrives knowing when to show up.
+      discord_invite_url: !s.require_welcome || welcome ? s.discord_invite : null,
+      me: { name: p.name, email: p.email, platforms: splitPlatforms(p.platforms), discord_name: p.discord_name },
+      welcome_slots: s.status === 'active' ? upcomingSlots(s.slug, 'welcome').map((slot) => slotOut(s, slot, p.id)) : [],
+      sessions: s.status === 'active' ? upcomingSlots(s.slug, 'session').map((slot) => slotOut(s, slot, p.id)) : [],
+    };
+  }
+
+  const splitPlatforms = (raw: string) => raw.split(',').filter(Boolean);
+
+  return {
+    season,
+    copyFor,
+    due,
+
+    // Public, from the emails ------------------------------------------------------------------------------------
+
+    /** The invite email's "I'm in" button. After Tyler has sent the sign-in email, a late yes gets it straight away. */
+    interest(token: unknown) {
+      return tx(() => {
+        const p = personFor(token, 'interest');
+        if (!p) throw new PlaytestError(400, "That link isn't valid any more. Ask Tyler for a new one.");
+        const s = season(p.season);
+        const already = !!p.interested_at;
+        if (!already) db.prepare('UPDATE pt_people SET interested_at = ?, unsubscribed_at = NULL WHERE id = ?').run(iso(), p.id);
+        let signinSent = false;
+        if (s.status === 'active' && s.signin_launched_at && !p.signin_sent_at) {
+          queueSeasonMail(s, 'signin', personById(p.id)!, false);
+          signinSent = true;
+        }
+        return { season: s.name, game: s.game_name, dates: s.dates, already, signin_sent: signinSent, signin_launched: !!s.signin_launched_at };
+      });
+    },
+
+    unsubscribe(token: unknown) {
+      const p = personFor(token, 'unsubscribe');
+      if (!p) throw new PlaytestError(400, "That link isn't valid any more. Reply to any email and we'll take you off the list.");
+      if (!p.unsubscribed_at) db.prepare('UPDATE pt_people SET unsubscribed_at = ? WHERE id = ?').run(iso(), p.id);
+      return { ok: true, season: season(p.season).name };
+    },
+
+    /** "Email me a sign-in link". Only people on the season's list get one; the reply never says who is. */
+    requestLink(slug: string, email: unknown): { sent: boolean } {
+      if (typeof email !== 'string' || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) || email.length > 254)
+        throw new PlaytestError(400, 'Enter your email address.');
+      const p = db
+        .prepare('SELECT * FROM pt_people WHERE season = ? AND email_lc = ?')
+        .get(slug, email.trim().toLowerCase()) as PersonRow | undefined;
+      if (!p) return { sent: false };
+      enqueue(db, signinLinkMail(p.email, p.name, signinUrl(p, TTL.signin), '24 hours'), 'signin_link', iso());
+      return { sent: true };
+    },
+
+    /** Swap a sign-in link for a session. Links can be used more than once (phone, then PC) until they expire. */
+    redeem(token: unknown, timezone: unknown) {
+      return tx(() => {
+        const p = personFor(token, 'signin');
+        if (!p) throw new PlaytestError(400, 'That sign-in link has expired. Get a fresh one below.');
+        const tz = typeof timezone === 'string' && timezone.length <= 64 && validZone(timezone) ? timezone : null;
+        db.prepare(
+          `UPDATE pt_people SET first_signin_at = COALESCE(first_signin_at, ?), interested_at = COALESCE(interested_at, ?),
+             timezone = COALESCE(?, timezone) WHERE id = ?`,
+        ).run(iso(), iso(), tz, p.id);
+        return { session: mint('session', p.id, TTL.session), season: p.season };
+      });
+    },
+
+    signOut(token: string) {
+      db.prepare(`DELETE FROM pt_tokens WHERE hash = ? AND kind = 'session'`).run(hash(token));
+    },
+
+    // Signed-in playtesters --------------------------------------------------------------------------------------
+
+    personForSession: (token: string) => personFor(token, 'session'),
+    page,
+
+    saveMe(p: PersonRow, body: { platforms?: unknown; discord_name?: unknown; name?: unknown }) {
+      if (body.platforms !== undefined) {
+        if (!Array.isArray(body.platforms) || body.platforms.some((x) => !(PLATFORMS as readonly unknown[]).includes(x)))
+          throw new PlaytestError(400, 'Pick iPhone, Android or PC.');
+        const list = PLATFORMS.filter((x) => (body.platforms as unknown[]).includes(x));
+        db.prepare('UPDATE pt_people SET platforms = ? WHERE id = ?').run(list.join(','), p.id);
+      }
+      if (body.discord_name !== undefined) {
+        const name = body.discord_name === null ? '' : String(body.discord_name).trim();
+        if (name.length > 40) throw new PlaytestError(400, 'That Discord name is too long.');
+        db.prepare('UPDATE pt_people SET discord_name = ? WHERE id = ?').run(name || null, p.id);
+      }
+      if (body.name !== undefined) {
+        const name = body.name === null ? '' : String(body.name).trim();
+        if (name.length > 80) throw new PlaytestError(400, 'That name is too long.');
+        db.prepare('UPDATE pt_people SET name = ? WHERE id = ?').run(name || null, p.id);
+      }
+      return page(personById(p.id)!);
+    },
+
+    /** Book a seat (or the waitlist). Booking another welcome moves the welcome booking. */
+    book(p: PersonRow, slotId: number) {
+      return tx(() => {
+        const s = season(p.season);
+        if (s.status !== 'active') throw new PlaytestError(409, 'This playtest has finished.');
+        const slot = slotFor(s, slotId);
+        if (slot.status !== 'open' || slot.starts_at <= iso()) throw new PlaytestError(409, "That time isn't open any more.");
+        const existing = liveSignup(slot.id, p.id);
+        if (existing) return { slot: slotOut(s, slot, p.id), message: "You're already on that one." };
+        if (slot.kind === 'welcome') {
+          const old = liveWelcome(p.id);
+          if (old) cancelSignup(s, slotFor(s, old.slot_id), old);
+        } else if (s.require_welcome && !liveWelcome(p.id)) {
+          throw new PlaytestError(409, 'Pick a welcome time first, then choose your sessions.');
+        }
+        const full = (counts(slot.id).confirmed ?? 0) >= slot.capacity;
+        db.prepare('INSERT INTO pt_signups (slot_id, person_id, status, created_at) VALUES (?, ?, ?, ?)').run(
+          slot.id, p.id, full ? 'waitlisted' : 'confirmed', iso(),
+        );
+        const label = slotLabel(s, slot);
+        if (full) notify(s, p, slot, `You're on the waitlist: ${label}`, "That time is full, so you're on the waitlist. We'll email you if a seat opens.");
+        else notify(s, p, slot, `You're booked: ${label}`, "You're booked. See you there!");
+        const out = slotOut(s, slot, p.id);
+        const message = full
+          ? `That time is full. You're #${out.my_signup?.position} on the waitlist.`
+          : slot.kind === 'welcome'
+            ? 'Your welcome is booked. Now pick your play sessions.'
+            : "You're booked. We've emailed you the details.";
+        return { slot: out, message };
+      });
+    },
+
+    cancel(p: PersonRow, slotId: number) {
+      return tx(() => {
+        const s = season(p.season);
+        const slot = slotFor(s, slotId);
+        const signup = liveSignup(slot.id, p.id);
+        if (!signup) throw new PlaytestError(404, "You're not booked on that one.");
+        if (slot.kind === 'welcome' && s.require_welcome && liveSessionCount(p.id) > 0)
+          throw new PlaytestError(409, 'Pick another welcome time instead, or cancel your play sessions first.');
+        cancelSignup(s, slot, signup);
+        return page(personById(p.id)!);
+      });
+    },
+
+    // Admin ------------------------------------------------------------------------------------------------------
+
+    adminSeason(slug: string) {
+      const s = season(slug);
+      const q = (sql: string) => (db.prepare(sql).get(slug) as { n: number }).n;
+      const outbox = db
+        .prepare(
+          `SELECT SUM(status = 'pending') AS pending, SUM(status = 'failed') AS failed, SUM(status = 'disabled') AS disabled FROM pt_outbox`,
+        )
+        .get() as Record<string, number | null>;
+      return {
+        ...s,
+        require_welcome: !!s.require_welcome,
+        stats: {
+          people: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ?'),
+          invite_due: due(s, 'invite').length,
+          invited: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND invite_sent_at IS NOT NULL'),
+          interested: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND interested_at IS NOT NULL'),
+          signin_due: due(s, 'signin').length,
+          signed_in: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND first_signin_at IS NOT NULL'),
+          unsubscribed: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND unsubscribed_at IS NOT NULL'),
+          with_welcome: q(
+            `SELECT COUNT(DISTINCT g.person_id) AS n FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
+             WHERE s.season = ? AND s.kind = 'welcome' AND s.status != 'cancelled' AND g.status IN ('confirmed', 'waitlisted')`,
+          ),
+        },
+        email: {
+          pending: outbox.pending ?? 0,
+          failed: outbox.failed ?? 0,
+          disabled: outbox.disabled ?? 0,
+          bulk_sent_last_day: bulkSentLastDay(db, now()),
+        },
+      };
+    },
+
+    updateSeason(slug: string, body: Record<string, unknown>) {
+      const s = season(slug);
+      const text: Record<string, number> = {
+        name: 80, game_name: 80, dates: 80, pitch: 300, intro: 2000,
+        invite_subject: 150, invite_heading: 150, invite_body: 3000, invite_button: 40,
+        signin_subject: 150, signin_heading: 150, signin_body: 3000, signin_button: 40,
+      };
+      const sets: string[] = [];
+      const values: (string | number | null)[] = [];
+      for (const [key, max] of Object.entries(text)) {
+        if (body[key] === undefined) continue;
+        const value = String(body[key] ?? '').trim();
+        if (value.length > max) throw new PlaytestError(400, `${key.replace(/_/g, ' ')} is too long (${max} characters at most).`);
+        if (!value && !['dates', 'pitch', 'intro'].includes(key)) throw new PlaytestError(400, `${key.replace(/_/g, ' ')} can't be empty.`);
+        sets.push(`${key} = ?`);
+        values.push(value);
+      }
+      if (body.discord_invite !== undefined) {
+        const url = String(body.discord_invite ?? '').trim();
+        if (url && !/^https:\/\/(discord\.gg|discord\.com\/invite)\/[\w-]+$/.test(url))
+          throw new PlaytestError(400, 'The Discord invite should look like https://discord.gg/abc123.');
+        sets.push('discord_invite = ?');
+        values.push(url || null);
+      }
+      if (body.require_welcome !== undefined) {
+        sets.push('require_welcome = ?');
+        values.push(body.require_welcome ? 1 : 0);
+      }
+      if (body.status !== undefined) {
+        if (body.status !== 'active' && body.status !== 'closed') throw new PlaytestError(400, 'Status is active or closed.');
+        sets.push('status = ?');
+        values.push(body.status);
+      }
+      if (body.bulk_daily_limit !== undefined) {
+        const n = Number(body.bulk_daily_limit);
+        if (!Number.isInteger(n) || n < 1 || n > 100) throw new PlaytestError(400, 'The daily limit is 1 to 100 (Resend free sends 100 a day).');
+        sets.push('bulk_daily_limit = ?');
+        values.push(n);
+      }
+      if (sets.length) db.prepare(`UPDATE pt_seasons SET ${sets.join(', ')} WHERE slug = ?`).run(...values, s.slug);
+    },
+
+    people(slug: string) {
+      season(slug);
+      const rows = db.prepare('SELECT * FROM pt_people WHERE season = ? ORDER BY id DESC').all(slug) as unknown as PersonRow[];
+      const welcomeAt = new Map<number, string>();
+      const sessions = new Map<number, number>();
+      for (const r of db
+        .prepare(
+          `SELECT g.person_id AS pid, s.kind AS kind, s.starts_at AS at FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
+           WHERE s.season = ? AND s.status != 'cancelled' AND g.status IN ('confirmed', 'waitlisted')`,
+        )
+        .all(slug) as { pid: number; kind: string; at: string }[]) {
+        if (r.kind === 'welcome') welcomeAt.set(r.pid, r.at);
+        else sessions.set(r.pid, (sessions.get(r.pid) ?? 0) + 1);
+      }
+      return rows.map((r) => ({
+        id: r.id,
+        email: r.email,
+        name: r.name,
+        source: r.source,
+        invite_sent_at: r.invite_sent_at,
+        interested_at: r.interested_at,
+        signin_sent_at: r.signin_sent_at,
+        first_signin_at: r.first_signin_at,
+        unsubscribed_at: r.unsubscribed_at,
+        platforms: splitPlatforms(r.platforms),
+        discord_name: r.discord_name,
+        welcome_at: welcomeAt.get(r.id) ?? null,
+        sessions: sessions.get(r.id) ?? 0,
+      }));
+    },
+
+    /** Add pasted addresses. Existing ones are left alone, so an unsubscribed address is never re-subscribed. */
+    addPeople(slug: string, text: unknown, interested: boolean) {
+      const s = season(slug);
+      if (typeof text !== 'string' || text.length > 200_000) throw new PlaytestError(400, 'Paste a list of email addresses.');
+      const { entries, invalid } = parseList(text);
+      return tx(() => {
+        const known = new Set(
+          (db.prepare('SELECT email_lc FROM pt_people WHERE season = ?').all(s.slug) as { email_lc: string }[]).map((r) => r.email_lc),
+        );
+        let added = 0;
+        const insert = db.prepare(
+          'INSERT INTO pt_people (season, email, email_lc, name, source, interested_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        );
+        for (const { email, name } of entries) {
+          if (known.has(email.toLowerCase())) continue;
+          insert.run(s.slug, email, email.toLowerCase(), name, 'list', interested ? iso() : null, iso());
+          added++;
+        }
+        return { added, already: entries.length - added, invalid };
+      });
+    },
+
+    removePerson(slug: string, id: number) {
+      return tx(() => {
+        const s = season(slug);
+        const p = db.prepare('SELECT * FROM pt_people WHERE id = ? AND season = ?').get(id, slug) as PersonRow | undefined;
+        if (!p) throw new PlaytestError(404, 'No such person.');
+        for (const g of db
+          .prepare(`SELECT * FROM pt_signups WHERE person_id = ? AND status IN ('confirmed', 'waitlisted')`)
+          .all(p.id) as unknown as SignupRow[]) {
+          db.prepare(`UPDATE pt_signups SET status = 'cancelled', cancelled_at = ? WHERE id = ?`).run(iso(), g.id);
+          if (g.status === 'confirmed') promote(s, slotFor(s, g.slot_id));
+        }
+        db.prepare('DELETE FROM pt_people WHERE id = ?').run(p.id);
+      });
+    },
+
+    preview(slug: string, kind: EmailKind) {
+      const s = season(slug);
+      const sample = { to: 'you@example.com', name: 'Sam', season: s.name, ...copyFor(s, kind), url: urls.site };
+      const mail = groupMail({ ...sample, unsubscribe: { page: `${urls.site}/unsubscribe`, post: urls.api } });
+      return { subject: mail.subject, html: mail.html ?? '', text: mail.text };
+    },
+
+    /** A test copy to the admin. Its button works: it goes through Tyler's own entry on the list. */
+    sendTest(slug: string, kind: EmailKind, to: string) {
+      const s = season(slug);
+      const mail = groupMail({ to, name: null, season: s.name, ...copyFor(s, kind), url: `${urls.site}/playtest/${s.slug}` });
+      enqueue(db, { ...mail, subject: `[Test] ${mail.subject}` }, `season_${kind}_test`, iso());
+      return { ok: true, to };
+    },
+
+    /** Queue one season email for everyone it's due to. `expected` is the count Tyler confirmed on screen. */
+    send(slug: string, kind: EmailKind, expected: unknown) {
+      return tx(() => {
+        const s = season(slug);
+        if (s.status !== 'active') throw new PlaytestError(409, 'This playtest is closed.');
+        const people = due(s, kind);
+        if (people.length !== expected)
+          throw new PlaytestError(409, `The list changed: ${people.length} people are due this email now. Check and send again.`);
+        if (!people.length) throw new PlaytestError(400, 'Nobody is due this email.');
+        for (const p of people) queueSeasonMail(s, kind, p, true);
+        if (kind === 'signin' && !s.signin_launched_at) db.prepare('UPDATE pt_seasons SET signin_launched_at = ? WHERE slug = ?').run(iso(), s.slug);
+        return people.length;
+      });
+    },
+
+    slots(slug: string) {
+      const s = season(slug);
+      return (db.prepare(`SELECT * FROM pt_slots WHERE season = ? AND status != 'cancelled' ORDER BY starts_at, id`).all(slug) as unknown as SlotRow[]).map(
+        (slot) => ({ ...slotOut(s, slot, null), channel: slot.channel, notes: slot.notes }),
+      );
+    },
+
+    saveSlot(slug: string, id: number | null, body: Record<string, unknown>) {
+      return tx(() => {
+        const s = season(slug);
+        const old = id === null ? null : slotFor(s, id);
+        const kind = body.kind ?? old?.kind ?? 'session';
+        if (kind !== 'session' && kind !== 'welcome') throw new PlaytestError(400, 'Kind is session or welcome.');
+        const startsAt = body.starts_at ?? old?.starts_at;
+        if (typeof startsAt !== 'string' || Number.isNaN(Date.parse(startsAt))) throw new PlaytestError(400, 'Pick a start time.');
+        const duration = Number(body.duration_min ?? old?.duration_min ?? (kind === 'welcome' ? 15 : 60));
+        if (!Number.isInteger(duration) || duration < 5 || duration > 480) throw new PlaytestError(400, 'Length is 5 to 480 minutes.');
+        const capacity = Number(body.capacity ?? old?.capacity ?? 20);
+        if (!Number.isInteger(capacity) || capacity < 1 || capacity > 500) throw new PlaytestError(400, 'Seats are 1 to 500.');
+        const status = body.status ?? old?.status ?? 'open';
+        if (status !== 'open' && status !== 'draft') throw new PlaytestError(400, 'Status is open or draft.');
+        const channel = body.channel === undefined ? (old?.channel ?? null) : String(body.channel ?? '').trim().slice(0, 100) || null;
+        const notes = body.notes === undefined ? (old?.notes ?? null) : String(body.notes ?? '').trim().slice(0, 500) || null;
+        const start = new Date(startsAt).toISOString();
+        if (old) {
+          db.prepare('UPDATE pt_slots SET kind = ?, starts_at = ?, duration_min = ?, capacity = ?, channel = ?, notes = ?, status = ? WHERE id = ?').run(
+            kind, start, duration, capacity, channel, notes, status, old.id,
+          );
+          const slot = slotFor(s, old.id);
+          if (old.starts_at !== start) {
+            db.prepare(`UPDATE pt_signups SET join_sent_at = NULL WHERE slot_id = ?`).run(slot.id);
+            for (const g of db.prepare(`SELECT * FROM pt_signups WHERE slot_id = ? AND status IN ('confirmed', 'waitlisted')`).all(slot.id) as unknown as SignupRow[]) {
+              const p = personById(g.person_id);
+              if (p) notify(s, p, slot, `Time changed: ${slotLabel(s, slot)}`, 'Heads up: this session has a new time.');
+            }
+          }
+          promote(s, slot);
+          return { ...slotOut(s, slot, null), channel, notes };
+        }
+        const result = db
+          .prepare('INSERT INTO pt_slots (season, kind, starts_at, duration_min, capacity, channel, notes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(s.slug, kind, start, duration, capacity, channel, notes, status, iso());
+        return { ...slotOut(s, slotFor(s, Number(result.lastInsertRowid)), null), channel, notes };
+      });
+    },
+
+    /** Cancel a time: everyone booked is told. */
+    cancelSlot(slug: string, id: number) {
+      tx(() => {
+        const s = season(slug);
+        const slot = slotFor(s, id);
+        if (slot.status === 'cancelled') return;
+        db.prepare(`UPDATE pt_slots SET status = 'cancelled' WHERE id = ?`).run(slot.id);
+        for (const g of db.prepare(`SELECT * FROM pt_signups WHERE slot_id = ? AND status IN ('confirmed', 'waitlisted')`).all(slot.id) as unknown as SignupRow[]) {
+          db.prepare(`UPDATE pt_signups SET status = 'cancelled', cancelled_at = ? WHERE id = ?`).run(iso(), g.id);
+          const p = personById(g.person_id);
+          if (p && slot.starts_at > iso())
+            notify(s, p, slot, `Cancelled: ${slotLabel(s, slot)}`, `Sorry, this time was cancelled. Pick another at ${urls.site}/playtest/${s.slug}`);
+        }
+      });
+    },
+
+    roster(slug: string, id: number) {
+      const s = season(slug);
+      const slot = slotFor(s, id);
+      return db
+        .prepare(
+          `SELECT g.id, g.status, g.created_at, p.id AS person_id, p.name, p.email, p.discord_name, p.platforms
+           FROM pt_signups g JOIN pt_people p ON p.id = g.person_id
+           WHERE g.slot_id = ? AND g.status IN ('confirmed', 'waitlisted') ORDER BY g.status, g.id`,
+        )
+        .all(slot.id)
+        .map((r) => ({ ...(r as Record<string, unknown>), platforms: splitPlatforms(String((r as { platforms: string }).platforms)) }));
+    },
+
+    /** Every minute: the "starts in 15 minutes" email with the Discord link, once per booking. */
+    queueStartingSoon() {
+      const at = now().getTime();
+      const rows = db
+        .prepare(
+          `SELECT g.id AS signup_id, g.person_id, s.* FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
+           WHERE g.status = 'confirmed' AND g.join_sent_at IS NULL AND s.status = 'open' AND s.starts_at > ? AND s.starts_at <= ?`,
+        )
+        .all(new Date(at - 5 * 60_000).toISOString(), new Date(at + 15 * 60_000).toISOString()) as unknown as (SlotRow & { signup_id: number; person_id: number })[];
+      let queued = 0;
+      for (const row of rows) {
+        tx(() => {
+          const s = season(row.season);
+          const p = personById(row.person_id);
+          db.prepare('UPDATE pt_signups SET join_sent_at = ? WHERE id = ?').run(iso(), row.signup_id);
+          if (!p) return;
+          enqueue(
+            db,
+            noticeMail(p.email, `Starting soon: ${slotLabel(s, row)}`, p.name, [
+              `${slotLabel(s, row)} starts in about 15 minutes.`,
+              s.discord_invite ? `Join on Discord: ${s.discord_invite}` : '',
+              row.channel ? `Channel: ${row.channel}` : '',
+              row.notes ?? '',
+              'Running late or can\'t make it? Just reply to this email.',
+            ]),
+            'season_starting',
+            iso(),
+          );
+          queued++;
+        });
+      }
+      return queued;
+    },
+  };
+}
+
+export type PlaytestService = ReturnType<typeof playtestService>;
+
+function validZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const EMAIL_IN_TEXT = /[^@\s<>,;"']+@[^@\s<>,;"']+\.[^@\s<>,;"']+/;
+
+/** One person per line: `email`, `Name <email>`, `email, Name` or `Name, email` (a spreadsheet column pair). */
+export function parseList(text: string): { entries: { email: string; name: string | null }[]; invalid: string[] } {
+  const entries: { email: string; name: string | null }[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const match = EMAIL_IN_TEXT.exec(line);
+    if (!match || match[0].length > 254) {
+      invalid.push(line.slice(0, 120));
+      continue;
+    }
+    const email = match[0].replace(/^\.+|\.+$/g, '');
+    const rest = `${line.slice(0, match.index)} ${line.slice(match.index + match[0].length)}`;
+    const name = rest.replace(/[<>"',;\t]+/g, ' ').split(/\s+/).filter(Boolean).join(' ').slice(0, 80) || null;
+    if (seen.has(email.toLowerCase())) continue;
+    seen.add(email.toLowerCase());
+    entries.push({ email, name });
+  }
+  return { entries, invalid };
+}

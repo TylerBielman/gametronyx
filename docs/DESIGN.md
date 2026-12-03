@@ -102,7 +102,7 @@ Gametronyx.com is a static React site on GitHub Pages. It talks to one **shared 
 - **Config**: `VITE_API_BASE=https://api.gametronyx.com`. This is the only build-time value, and it is not secret. In development it is empty and Vite proxies `/api` to a local API on port 8000.
 - **Fonts** *(agent)*: PT Sans Narrow, PT Mono and Press Start 2P are bundled with the site (Fontsource, latin and cyrillic subsets). The site makes no third-party requests.
 - **Deploy gate**: every push runs typecheck, tests and build. Pushes to `main` deploy to Pages only once the repo variable `PAGES_ENABLED` is `true`, so CI stays green while the repo is private.
-- **Repo visibility**: the repo stays **private while we build and is made public at launch** (Tyler's decision), right before Pages is turned on. GitHub Pages on a private repo needs a paid plan. The repo holds the front end, the leaderboard server (§15) and docs, so never commit secrets, server IPs or admin details. Those live in the EFdungeon repo and on the server. The leaderboard server needs no secrets.
+- **Repo visibility**: the repo stays **private while we build and is made public at launch** (Tyler's decision), right before Pages is turned on. GitHub Pages on a private repo needs a paid plan. The repo holds the front end, the leaderboard server (§15) and docs, so never commit secrets, server IPs or admin details. Those live in the EFdungeon repo and on the server. The leaderboard server's one secret, the playtest email key (§17.2), is copied on the box from the accounts server's env file, never committed.
 
 ### 3.2 Back end: shared player-accounts API
 - **Code** *(agent)*: stays in `TylerBielman/EFdungeon/backend`, which already has the deploy scripts, Alembic chain and tests. Gametronyx endpoints are added as new routers (`app/api/routes/gtx_*.py`). If a third site ever needs accounts, extract the service into its own repo.
@@ -656,3 +656,34 @@ Tyler's goal (2026-10-08): friends who host their games on their own URLs tell T
 ### 16.3 Limits *(agent)*
 - Screenshots: 30 s page timeout, downloads blocked, images stored on the box and served by the server's own nginx site.
 - If the page has no usable text, the pitch starts empty for Tyler to write.
+
+---
+
+## 17. Playtest seasons: Card Clash (Dec 19 to Jan 2, 2026)
+
+Tyler's goal (2026-12-03): a playtest season for **Card Clash**, a mobile and PC game handed out to players directly (not hosted on Gametronyx). Gametronyx captures who the playtesters are, lets them pick sessions, including a **mandatory 15-minute Discord welcome**, and gets them into Discord, with as little account fuss as possible.
+
+**Where it lives (U32).** Gametronyx's own server, `server/` (scores.gametronyx.com, under `/api/playtest`), beside the leaderboard: SQLite tables `pt_*` (migration 2 in `server/src/db.ts`), code in `server/src/playtest/`. It deploys itself on merge like the leaderboard. Playtesters **never get a Gametronyx account**: each person on a season's list signs in with emailed links, and their sign-in is a season session. Only Tyler's admin pages use his normal Gametronyx account (the server asks the accounts API who an admin token belongs to, as the leaderboard does). Site pages: `src/pages/{ImIn,SignIn,Unsubscribe,PlaytestSeason}.tsx`, `src/pages/admin/Season.tsx`, client `src/lib/playtestApi.ts`.
+
+### 17.1 Flow
+1. **The list.** In **Admin → Card Clash**, Tyler pastes addresses, one per line (`email`, `Name <email>`, or two spreadsheet columns). Nothing is emailed yet. People who already said yes elsewhere can be added as "already said yes".
+2. **Invite email** (bulk, Tyler presses Send). One button, "I'm in". Tapping it opens `/im-in#t=…`, which marks the address interested. **No account, no password, no form.**
+3. **Sign-in email** to everyone who said yes (bulk, Tyler presses Send). One button, "Pick my sessions". It opens `/signin#t=…`, which signs them in to the season and lands on `/playtest/card-clash`. After the first send, anyone who says yes later gets this email at once.
+4. **The season page** `/playtest/card-clash`, in order: pick a **Discord welcome** time (required before anything else; picking another time moves the booking); **Join the Discord** (shown once a welcome is booked); **How you'll play** (iPhone / Android / PC, Discord username optional); **Pick play sessions** (locked until the welcome is booked). Bookings can be cancelled on the same page.
+5. Each booking gets a confirmation email (with a Google Calendar link), and every confirmed player gets an email with the Discord link about **15 minutes before**. A seat freed from a full time goes to the first person on its waitlist, who is emailed.
+
+Signed out, the season page offers **"Email me a sign-in link"**. Only addresses on the season's list get one, and the page never says whether an address is on it.
+
+### 17.2 Emails
+- The two season emails and the sign-in link email are **HTML with one big button** (plus a plain-text part). Wording is edited in admin: subject, heading, message, button. Admin has **Preview** and **Send test** (to an address Tyler types, prefilled with his account email; the test's button opens the season page).
+- Every season email has an **Unsubscribe** link (a one-tap page) and RFC 8058 one-click `List-Unsubscribe` headers. Unsubscribed addresses get no more season emails.
+- **Daily limit** *(agent)*: season emails are bulk and go out at most `bulk_daily_limit` per rolling 24 hours (Admin → Card Clash, default 80). Resend's free plan allows 100 a day in total, so booking emails and sign-in links, which always go first, keep their room. A big list goes out over several days by itself.
+- **Send is guarded**: the button says how many people are due, and the server refuses if that number changed (a double tap or a stale page can't send twice). Each person gets each email once.
+- Email is an outbox in SQLite, sent every 30 seconds through Resend with retries (5 tries, backing off). The key is the one the accounts API already has (`RESEND_API_KEY_GTX`): the go-live script copies it into `/opt/gametronyx-scores/email.env` (mode 600, never in the repo or the image). With no key, mail is recorded as not sent and admin says so.
+
+### 17.3 Rules *(agent)*
+- Link tokens are random, stored only as hashes, and scoped to one purpose: "I'm in" lasts 90 days, unsubscribe a year, the season's sign-in link 21 days, a link from the form 24 hours, a sign-in session 90 days. Sign-in links can be used more than once until they expire, so a second tap or a second device works. Signing in also counts as saying yes.
+- Welcome times and play sessions are made in Admin → Card Clash (kind **welcome**, 15 minutes and 20 seats by default; or **play session**, 60 minutes). The season's **require welcome** switch makes the welcome required. While a player has play sessions, they can move their welcome but not drop it. Cancelling a time emails everyone booked; moving a time emails them the new one.
+- The People list and rosters show emails to Tyler only (admin). Nothing public shows a playtester's email.
+- Admin rosters show name, email, Discord name and platforms per time.
+
