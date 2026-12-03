@@ -54,6 +54,123 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
       `INSERT INTO games (slug, enabled, season, ranked_settings, free_settings, updated_at) VALUES (?, 1, ?, ?, ?, ?)`,
     ).run('jerboa', 'Playtest 6', JSON.stringify(JERBOA_RANKED_SETTINGS), JSON.stringify(['seed']), now);
   },
+  // 2: playtest seasons (docs/DESIGN.md §17, Card Clash Dec 2026). The season's list, its one-button emails,
+  // passwordless sign-in for players, sessions with a required Discord welcome, and an email outbox.
+  (db, now) => {
+    db.exec(`
+      CREATE TABLE pt_seasons (
+        slug TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        game_name TEXT NOT NULL,
+        dates TEXT NOT NULL DEFAULT '',
+        pitch TEXT NOT NULL DEFAULT '',
+        intro TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        require_welcome INTEGER NOT NULL DEFAULT 1,
+        discord_invite TEXT,
+        bulk_daily_limit INTEGER NOT NULL DEFAULT 80,
+        invite_subject TEXT NOT NULL,
+        invite_heading TEXT NOT NULL,
+        invite_body TEXT NOT NULL,
+        invite_button TEXT NOT NULL,
+        signin_subject TEXT NOT NULL,
+        signin_heading TEXT NOT NULL,
+        signin_body TEXT NOT NULL,
+        signin_button TEXT NOT NULL,
+        signin_launched_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE pt_people (
+        id INTEGER PRIMARY KEY,
+        season TEXT NOT NULL REFERENCES pt_seasons (slug),
+        email TEXT NOT NULL,
+        email_lc TEXT NOT NULL,
+        name TEXT,
+        source TEXT NOT NULL DEFAULT 'list',
+        invite_sent_at TEXT,
+        interested_at TEXT,
+        signin_sent_at TEXT,
+        first_signin_at TEXT,
+        unsubscribed_at TEXT,
+        platforms TEXT NOT NULL DEFAULT '',
+        discord_name TEXT,
+        timezone TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX pt_people_email ON pt_people (season, email_lc);
+      CREATE TABLE pt_tokens (
+        hash TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        person_id INTEGER NOT NULL REFERENCES pt_people (id) ON DELETE CASCADE,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX pt_tokens_person ON pt_tokens (person_id);
+      CREATE TABLE pt_slots (
+        id INTEGER PRIMARY KEY,
+        season TEXT NOT NULL REFERENCES pt_seasons (slug),
+        kind TEXT NOT NULL DEFAULT 'session',
+        starts_at TEXT NOT NULL,
+        duration_min INTEGER NOT NULL,
+        capacity INTEGER NOT NULL,
+        channel TEXT,
+        notes TEXT,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX pt_slots_season ON pt_slots (season, starts_at);
+      CREATE TABLE pt_signups (
+        id INTEGER PRIMARY KEY,
+        slot_id INTEGER NOT NULL REFERENCES pt_slots (id),
+        person_id INTEGER NOT NULL REFERENCES pt_people (id) ON DELETE CASCADE,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        promoted_at TEXT,
+        cancelled_at TEXT,
+        join_sent_at TEXT
+      );
+      CREATE UNIQUE INDEX pt_signups_live ON pt_signups (slot_id, person_id) WHERE status IN ('confirmed', 'waitlisted');
+      CREATE INDEX pt_signups_person ON pt_signups (person_id);
+      CREATE TABLE pt_outbox (
+        id INTEGER PRIMARY KEY,
+        to_email TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        text TEXT NOT NULL,
+        html TEXT,
+        headers TEXT,
+        bulk INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        provider_id TEXT,
+        send_after TEXT NOT NULL,
+        sent_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX pt_outbox_due ON pt_outbox (status, bulk, send_after);
+    `);
+    db.prepare(
+      `INSERT INTO pt_seasons (slug, name, game_name, dates, pitch, invite_subject, invite_heading, invite_body, invite_button,
+         signin_subject, signin_heading, signin_body, signin_button, created_at)
+       VALUES ('card-clash', 'Card Clash playtest', 'Card Clash', 'Dec 19 to Jan 2', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      'A card game for phone and PC.',
+      'Want to playtest Card Clash? Dec 19 to Jan 2',
+      'Play Card Clash before anyone else',
+      'Tyler is running a two-week playtest of Card Clash, a new card game you can play on your phone or PC, ' +
+        'from December 19 to January 2.\n\nWant in? Tap the button. That\'s all for now. We\'ll send one more email ' +
+        'with the session times and the Discord invite.',
+      "I'm in",
+      'Card Clash: pick your playtest sessions',
+      'Pick your Card Clash sessions',
+      'Thanks for signing up for the Card Clash playtest. The button below opens Gametronyx and signs you in. ' +
+        'There\'s no password to make.\n\nFirst pick a 15-minute welcome on Discord, where Tyler gets everyone set up ' +
+        'and answers questions. Then choose the play sessions that suit you, and you\'ll get the Discord invite.',
+      'Pick my sessions',
+      now,
+    );
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

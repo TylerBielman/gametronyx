@@ -1,5 +1,6 @@
 // Everything the server reads from its environment (deploy/docker-compose.prod.yml sets these on the box).
-// There are no secrets: players are identified by asking the accounts API who a session token belongs to.
+// Players are identified by asking the accounts API who a session token belongs to. The one secret is the Resend
+// key for playtest email (DESIGN §17), read from an env file the go-live script writes on the box, never the repo.
 
 export interface Config {
   host: string;
@@ -10,6 +11,12 @@ export interface Config {
   accountsApi: string;
   /** Sites and game builds allowed to call this server from a browser. */
   corsOrigins: string[];
+  /** The public site, for links in emails. */
+  siteUrl: string;
+  /** This server's public address, for the one-click unsubscribe link. */
+  publicUrl: string;
+  /** Playtest email. Without a key, emails are recorded as `disabled` and nothing is sent. */
+  email: { apiKey: string; from: string; replyTo: string };
 }
 
 export const DEFAULT_ORIGINS = [
@@ -38,5 +45,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir: env.DATA_DIR || './data',
     accountsApi: (env.ACCOUNTS_API || 'http://127.0.0.1:8001').replace(/\/$/, ''),
     corsOrigins: parseOrigins(env.CORS_ORIGINS),
+    siteUrl: (env.SITE_URL || 'https://gametronyx.com').replace(/\/$/, ''),
+    publicUrl: (env.PUBLIC_URL || 'https://scores.gametronyx.com').replace(/\/$/, ''),
+    email: {
+      apiKey: (env.RESEND_API_KEY || '').trim(),
+      from: env.EMAIL_FROM || 'Gametronyx <noreply@gametronyx.com>',
+      replyTo: (env.EMAIL_REPLY_TO || '').trim(),
+    },
   };
 }

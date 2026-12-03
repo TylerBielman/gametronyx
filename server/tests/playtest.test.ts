@@ -1,0 +1,310 @@
+// Playtest seasons (DESIGN §17): the list, the two one-button emails, sign-in links, and booking with the
+// required Discord welcome first. Email goes through the outbox; a fake transport stands in for Resend.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Accounts, Identity, Player } from '../src/accounts.js';
+import { buildApp } from '../src/app.js';
+import { openDb, type Db } from '../src/db.js';
+import { sendDue, type Mail } from '../src/playtest/email.js';
+import { parseList, playtestService } from '../src/playtest/service.js';
+
+const PLAYERS: Record<string, Player> = {
+  tyler: { id: 9, username: 'Tyler', role: 'admin' },
+  ada: { id: 1, username: 'ada', role: 'player' },
+};
+const accounts: Accounts = {
+  async identify(token): Promise<Identity> {
+    const player = PLAYERS[token];
+    return player ? { ok: true, player } : { ok: false, status: 401 };
+  },
+};
+
+let db: Db;
+let clock: number;
+let app: ReturnType<typeof buildApp>;
+const now = () => new Date(clock);
+const S = '/api/playtest';
+const A = `${S}/admin/seasons/card-clash`;
+
+beforeEach(() => {
+  clock = Date.UTC(2026, 11, 5, 12);
+  db = openDb(':memory:', () => now().toISOString());
+  const playtest = playtestService(db, { site: 'https://gametronyx.com', api: 'https://scores.gametronyx.com' }, now);
+  app = buildApp({ db, accounts, corsOrigins: ['https://gametronyx.com'], now, playtest });
+});
+afterEach(async () => {
+  await app.close();
+  db.close();
+});
+
+const call = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, token?: string | null, payload?: object) =>
+  app.inject({ method, url, headers: token ? { authorization: `Bearer ${token}` } : {}, ...(payload ? { payload } : {}) });
+
+interface OutRow {
+  id: number;
+  to_email: string;
+  kind: string;
+  subject: string;
+  text: string;
+  html: string | null;
+  headers: string | null;
+  bulk: number;
+  status: string;
+}
+const outbox = (kind?: string) =>
+  (kind
+    ? db.prepare('SELECT * FROM pt_outbox WHERE kind = ? ORDER BY id').all(kind)
+    : db.prepare('SELECT * FROM pt_outbox ORDER BY id').all()) as unknown as OutRow[];
+const linkIn = (row: OutRow, path: string) => new RegExp(`${path}#t=([\\w-]+)`).exec(row.text)![1];
+
+async function addPeople(text: string, interested = false) {
+  const res = await call('POST', `${A}/people`, 'tyler', { text, interested });
+  expect(res.statusCode).toBe(200);
+  return res.json() as { added: number; already: number; invalid: string[] };
+}
+async function signIn(email: string) {
+  await addPeople(email, true);
+  expect((await call('POST', `${S}/seasons/card-clash/link`, null, { email })).statusCode).toBe(202);
+  const mail = outbox('signin_link').find((r) => r.to_email === email)!;
+  const res = await call('POST', `${S}/redeem`, null, { token: linkIn(mail, '/signin'), timezone: 'America/Chicago' });
+  expect(res.statusCode).toBe(200);
+  return (res.json() as { session: string }).session;
+}
+async function slot(kind: 'welcome' | 'session', hoursAhead: number, capacity = 20) {
+  const res = await call('POST', `${A}/slots`, 'tyler', {
+    kind,
+    starts_at: new Date(clock + hoursAhead * 3_600_000).toISOString(),
+    capacity,
+  });
+  expect(res.statusCode).toBe(200);
+  return (res.json() as { id: number }).id;
+}
+
+describe('the list', () => {
+  it('reads a pasted list in the usual shapes and skips repeats', () => {
+    const { entries, invalid } = parseList('sam@example.test\nRiley Q <riley@example.test>\njo@example.test, Jo\nSAM@example.test\nno address here');
+    expect(entries).toEqual([
+      { email: 'sam@example.test', name: null },
+      { email: 'riley@example.test', name: 'Riley Q' },
+      { email: 'jo@example.test', name: 'Jo' },
+    ]);
+    expect(invalid).toEqual(['no address here']);
+  });
+
+  it('is admin only, and adding again leaves people alone', async () => {
+    expect((await call('GET', A, 'ada')).statusCode).toBe(403);
+    expect((await call('GET', A)).statusCode).toBe(401);
+    expect(await addPeople('a@example.test\nb@example.test')).toEqual({ added: 2, already: 0, invalid: [] });
+    expect(await addPeople('A@example.test\nc@example.test')).toEqual({ added: 1, already: 1, invalid: [] });
+    const season = (await call('GET', A, 'tyler')).json();
+    expect(season.stats).toMatchObject({ people: 3, invite_due: 3, interested: 0 });
+    expect(season.invite_button).toBe("I'm in");
+  });
+});
+
+describe('the invite email', () => {
+  it('needs the count Tyler saw, and goes out as bulk mail with one-click unsubscribe', async () => {
+    await addPeople('a@example.test\nb@example.test');
+    const wrong = await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 5 });
+    expect(wrong.statusCode).toBe(409);
+    expect(wrong.json().detail).toMatch(/2 people are due/);
+    expect(outbox()).toHaveLength(0);
+
+    const res = await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 2 });
+    expect(res.json().queued).toBe(2);
+    const rows = outbox('season_invite');
+    expect(rows.map((r) => [r.to_email, r.bulk])).toEqual([
+      ['a@example.test', 1],
+      ['b@example.test', 1],
+    ]);
+    expect(rows[0].html).toContain("I&#x27;m in</a>");
+    expect(JSON.parse(rows[0].headers!)).toEqual({
+      'List-Unsubscribe': expect.stringMatching(/^<https:\/\/scores\.gametronyx\.com\/api\/playtest\/unsubscribe\/one-click\?t=/),
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    });
+    // Nobody gets it twice.
+    expect((await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 0 })).statusCode).toBe(400);
+  });
+
+  it("I'm in saves interest; after the sign-in email has gone, a late yes gets it straight away", async () => {
+    await addPeople('a@example.test\nb@example.test');
+    await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 2 });
+    const [a, b] = outbox('season_invite');
+
+    const yes = await call('POST', `${S}/interest`, null, { token: linkIn(a, '/im-in') });
+    expect(yes.json()).toMatchObject({ season: 'Card Clash playtest', already: false, signin_sent: false });
+    expect((await call('POST', `${S}/interest`, null, { token: linkIn(a, '/im-in') })).json().already).toBe(true);
+    expect((await call('POST', `${S}/interest`, null, { token: 'not-a-real-token' })).statusCode).toBe(400);
+
+    expect((await call('POST', `${A}/send`, 'tyler', { kind: 'signin', expected: 1 })).json().queued).toBe(1);
+    const late = await call('POST', `${S}/interest`, null, { token: linkIn(b, '/im-in') });
+    expect(late.json().signin_sent).toBe(true);
+    const signins = outbox('season_signin');
+    expect(signins.map((r) => [r.to_email, r.bulk])).toEqual([
+      ['a@example.test', 1],
+      ['b@example.test', 0],
+    ]);
+    expect(signins[0].text).toContain('https://gametronyx.com/signin#t=');
+  });
+
+  it('unsubscribe (page or one-click) takes people off every later email', async () => {
+    await addPeople('a@example.test\nb@example.test');
+    await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 2 });
+    const [a, b] = outbox('season_invite');
+    expect((await call('POST', `${S}/unsubscribe`, null, { token: linkIn(a, '/unsubscribe') })).json()).toEqual({
+      ok: true,
+      season: 'Card Clash playtest',
+    });
+    const oneClick = /one-click\?t=([\w-]+)/.exec(JSON.parse(b.headers!)['List-Unsubscribe'])![1];
+    const res = await app.inject({
+      method: 'POST',
+      url: `${S}/unsubscribe/one-click?t=${oneClick}`,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: 'List-Unsubscribe=One-Click',
+    });
+    expect(res.statusCode).toBe(200);
+    expect((await call('GET', A, 'tyler')).json().stats).toMatchObject({ unsubscribed: 2, signin_due: 0 });
+  });
+});
+
+describe('sign-in links', () => {
+  it("only people on the list get one, and the answer doesn't say who is", async () => {
+    await addPeople('a@example.test');
+    expect((await call('POST', `${S}/seasons/card-clash/link`, null, { email: 'stranger@example.test' })).statusCode).toBe(202);
+    expect((await call('POST', `${S}/seasons/card-clash/link`, null, { email: 'A@example.test' })).statusCode).toBe(202);
+    expect(outbox('signin_link').map((r) => r.to_email)).toEqual(['a@example.test']);
+    expect((await call('POST', `${S}/seasons/card-clash/link`, null, { email: 'nope' })).statusCode).toBe(400);
+  });
+
+  it('a link works more than once until it expires, and a session can sign out', async () => {
+    const session = await signIn('a@example.test');
+    const token = linkIn(outbox('signin_link')[0], '/signin');
+    expect((await call('POST', `${S}/redeem`, null, { token })).statusCode).toBe(200);
+    const me = (await call('GET', `${S}/me`, session)).json();
+    expect(me).toMatchObject({ slug: 'card-clash', require_welcome: true, has_welcome: false, me: { email: 'a@example.test' } });
+    expect((await call('GET', A, 'tyler')).json().stats.signed_in).toBe(1);
+
+    clock += 25 * 3_600_000;
+    expect((await call('POST', `${S}/redeem`, null, { token })).statusCode).toBe(400);
+    await call('POST', `${S}/sign-out`, session);
+    expect((await call('GET', `${S}/me`, session)).statusCode).toBe(401);
+    expect((await call('GET', `${S}/me`, 'tyler')).statusCode).toBe(401); // an account token isn't a playtest session
+  });
+
+  it('saves platforms and a Discord name', async () => {
+    const session = await signIn('a@example.test');
+    const res = await call('PUT', `${S}/me`, session, { platforms: ['pc', 'iphone'], discord_name: ' sam#1 ' });
+    expect(res.json().me).toMatchObject({ platforms: ['iphone', 'pc'], discord_name: 'sam#1' });
+    expect((await call('PUT', `${S}/me`, session, { platforms: ['switch'] })).statusCode).toBe(400);
+  });
+});
+
+describe('booking', () => {
+  it('needs the welcome first, shows the Discord invite after it, and moves the welcome on a re-pick', async () => {
+    await call('PATCH', A, 'tyler', { discord_invite: 'https://discord.gg/cardclash' });
+    const w1 = await slot('welcome', 24);
+    const w2 = await slot('welcome', 48);
+    const play = await slot('session', 72);
+    const session = await signIn('a@example.test');
+
+    const page = (await call('GET', `${S}/me`, session)).json();
+    expect(page.discord_invite_url).toBeNull();
+    expect(page.welcome_slots.map((s: { id: number }) => s.id)).toEqual([w1, w2]);
+    const locked = await call('POST', `${S}/slots/${play}/book`, session);
+    expect(locked.statusCode).toBe(409);
+    expect(locked.json().detail).toBe('Pick a welcome time first, then choose your sessions.');
+
+    const booked = (await call('POST', `${S}/slots/${w1}/book`, session)).json();
+    expect(booked.message).toMatch(/welcome is booked/);
+    expect(booked.page).toMatchObject({ has_welcome: true, discord_invite_url: 'https://discord.gg/cardclash' });
+    expect((await call('POST', `${S}/slots/${play}/book`, session)).statusCode).toBe(200);
+
+    // Picking another welcome moves it; the welcome can't be dropped while sessions are booked.
+    const moved = (await call('POST', `${S}/slots/${w2}/book`, session)).json().page;
+    expect(moved.welcome_slots.map((s: { my_signup: unknown }) => !!s.my_signup)).toEqual([false, true]);
+    expect((await call('DELETE', `${S}/slots/${w2}/book`, session)).statusCode).toBe(409);
+    expect((await call('DELETE', `${S}/slots/${play}/book`, session)).statusCode).toBe(200);
+    expect((await call('DELETE', `${S}/slots/${w2}/book`, session)).statusCode).toBe(200);
+
+    const notices = outbox('season_notice');
+    expect(notices[0].subject).toBe("You're booked: Card Clash: 15-min Discord welcome");
+    expect(notices[0].text).toContain('calendar.google.com');
+    expect(notices[0].text).toMatch(/at 6:00 AM CST/);
+  });
+
+  it('waitlists when full and promotes the next person when a seat frees', async () => {
+    const w = await slot('welcome', 24, 1);
+    const a = await signIn('a@example.test');
+    const b = await signIn('b@example.test');
+    await call('POST', `${S}/slots/${w}/book`, a);
+    const waiting = (await call('POST', `${S}/slots/${w}/book`, b)).json();
+    expect(waiting.slot.my_signup).toMatchObject({ status: 'waitlisted', position: 1 });
+    await call('DELETE', `${S}/slots/${w}/book`, a);
+    const page = (await call('GET', `${S}/me`, b)).json();
+    expect(page.welcome_slots[0].my_signup.status).toBe('confirmed');
+    expect(outbox('season_notice').at(-1)).toMatchObject({ to_email: 'b@example.test', subject: 'A seat opened: Card Clash: 15-min Discord welcome' });
+  });
+
+  it('emails the Discord link about 15 minutes before, once', async () => {
+    await call('PATCH', A, 'tyler', { discord_invite: 'https://discord.gg/cardclash' });
+    const w = await slot('welcome', 1);
+    const session = await signIn('a@example.test');
+    await call('POST', `${S}/slots/${w}/book`, session);
+    const service = playtestService(db, { site: 'https://gametronyx.com', api: 'https://scores.gametronyx.com' }, now);
+    expect(service.queueStartingSoon()).toBe(0);
+    clock += 50 * 60_000;
+    expect(service.queueStartingSoon()).toBe(1);
+    expect(service.queueStartingSoon()).toBe(0);
+    expect(outbox('season_starting')[0].text).toContain('https://discord.gg/cardclash');
+  });
+
+  it('admin can see the roster and cancel a time, telling everyone booked', async () => {
+    const w = await slot('welcome', 24);
+    const session = await signIn('a@example.test');
+    await call('PUT', `${S}/me`, session, { discord_name: 'sam' });
+    await call('POST', `${S}/slots/${w}/book`, session);
+    const roster = (await call('GET', `${A}/slots/${w}/roster`, 'tyler')).json();
+    expect(roster).toEqual([expect.objectContaining({ email: 'a@example.test', discord_name: 'sam', status: 'confirmed' })]);
+    expect((await call('DELETE', `${A}/slots/${w}`, 'tyler')).statusCode).toBe(200);
+    expect(outbox('season_notice').at(-1)!.subject).toMatch(/^Cancelled:/);
+    expect((await call('GET', `${S}/me`, session)).json()).toMatchObject({ has_welcome: false, welcome_slots: [] });
+  });
+});
+
+describe('sending', () => {
+  const sentTo: string[] = [];
+  const transport = async (mail: Mail) => {
+    sentTo.push(mail.to);
+    return `id-${sentTo.length}`;
+  };
+  beforeEach(() => (sentTo.length = 0));
+
+  it('sends notices first and keeps bulk mail under the daily limit', async () => {
+    await call('PATCH', A, 'tyler', { bulk_daily_limit: 2 });
+    await addPeople('a@example.test\nb@example.test\nc@example.test');
+    await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 3 });
+    await call('POST', `${A}/test/invite`, 'tyler', { to: 'tyler@example.test' });
+
+    expect(await sendDue(db, transport, now, { bulkPauseMs: 0 })).toMatchObject({ sent: 3 });
+    expect(sentTo).toEqual(['tyler@example.test', 'a@example.test', 'b@example.test']);
+    expect(await sendDue(db, transport, now, { bulkPauseMs: 0 })).toMatchObject({ sent: 0 });
+    clock += 24 * 3_600_000 + 1000;
+    expect(await sendDue(db, transport, now, { bulkPauseMs: 0 })).toMatchObject({ sent: 1 });
+    expect(sentTo.at(-1)).toBe('c@example.test');
+  });
+
+  it('retries a failure later, and records mail as disabled without a key', async () => {
+    await addPeople('a@example.test');
+    await call('POST', `${A}/test/signin`, 'tyler', { to: 'tyler@example.test' });
+    const failing = async () => {
+      throw new Error('Resend 500');
+    };
+    expect(await sendDue(db, failing, now)).toMatchObject({ retry: 1 });
+    expect(await sendDue(db, transport, now)).toMatchObject({ sent: 0 }); // not due yet
+    clock += 2 * 60_000;
+    expect(await sendDue(db, transport, now)).toMatchObject({ sent: 1 });
+
+    await call('POST', `${A}/test/invite`, 'tyler', { to: 'tyler@example.test' });
+    expect(await sendDue(db, null, now)).toMatchObject({ disabled: 1 });
+    expect((await call('GET', A, 'tyler')).json().email.disabled).toBe(1);
+  });
+});

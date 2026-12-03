@@ -103,6 +103,10 @@ describe('config', () => {
       dataDir: './data',
       accountsApi: 'http://127.0.0.1:8001',
       corsOrigins: DEFAULT_ORIGINS,
+      siteUrl: 'https://gametronyx.com',
+      publicUrl: 'https://scores.gametronyx.com',
+      // No key means playtest email is recorded but never sent.
+      email: { apiKey: '', from: 'Gametronyx <noreply@gametronyx.com>', replyTo: '' },
     });
     expect(() => loadConfig({ PORT: 'eighty' })).toThrow(/PORT/);
   });

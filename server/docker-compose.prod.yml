@@ -2,18 +2,24 @@
 # deploy/scores-go-live.sh copies server/ to /opt/gametronyx-scores and runs this there.
 #
 # Host networking: it listens on 127.0.0.1:8004 for nginx (scores.gametronyx.com) and reaches the accounts API
-# on 127.0.0.1:8001 to recognise players. No secrets: it never sees a password or signing key.
+# on 127.0.0.1:8001 to recognise players. It never sees a password or signing key. Its one secret, the playtest
+# email key, is in email.env, which scores-go-live.sh writes on the box (mode 600) from the accounts API's env file.
 name: gametronyx-scores
 
 services:
   scores:
     build: .
     network_mode: host
+    env_file:
+      - path: ./email.env
+        required: false
     environment:
       - HOST=127.0.0.1
       - PORT=8004
       - DATA_DIR=/data
       - ACCOUNTS_API=http://127.0.0.1:8001
+      - SITE_URL=https://gametronyx.com
+      - PUBLIC_URL=https://scores.gametronyx.com
       # Browsers allowed to call it: the site and the game builds.
       - CORS_ORIGINS=https://gametronyx.com,https://www.gametronyx.com,https://tylerbielman.github.io,https://noeasywayup.com,https://www.noeasywayup.com
     volumes:
