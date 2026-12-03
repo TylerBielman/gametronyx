@@ -661,26 +661,29 @@ Tyler's goal (2026-10-08): friends who host their games on their own URLs tell T
 
 ## 17. Playtest seasons: Card Clash (Dec 19 to Jan 2, 2026)
 
-Tyler's goal (2026-12-03): a playtest season for **Card Clash**, a mobile and PC game handed out to players directly (not hosted on Gametronyx). Gametronyx captures who the playtesters are, lets them pick sessions, including a **mandatory 15-minute Discord welcome**, and gets them into Discord, with as little account fuss as possible. The API half lives in `EFdungeon/backend` (groups service, migration `0011`), like the rest of accounts and scheduling.
+Tyler's goal (2026-12-03): a playtest season for **Card Clash**, a mobile and PC game handed out to players directly (not hosted on Gametronyx). Gametronyx captures who the playtesters are, lets them pick sessions, including a **mandatory 15-minute Discord welcome**, and gets them into Discord, with as little account fuss as possible.
+
+**Where it lives (U32).** Gametronyx's own server, `server/` (scores.gametronyx.com, under `/api/playtest`), beside the leaderboard: SQLite tables `pt_*` (migration 2 in `server/src/db.ts`), code in `server/src/playtest/`. It deploys itself on merge like the leaderboard. Playtesters **never get a Gametronyx account**: each person on a season's list signs in with emailed links, and their sign-in is a season session. Only Tyler's admin pages use his normal Gametronyx account (the server asks the accounts API who an admin token belongs to, as the leaderboard does). Site pages: `src/pages/{ImIn,SignIn,Unsubscribe,PlaytestSeason}.tsx`, `src/pages/admin/Season.tsx`, client `src/lib/playtestApi.ts`.
 
 ### 17.1 Flow
-1. **The list.** In **Admin → Playtest emails**, Tyler pastes addresses, one per line (`email`, `Name <email>`, or two spreadsheet columns). Nothing is emailed yet. People who already said yes elsewhere can be added as "already said yes".
+1. **The list.** In **Admin → Card Clash**, Tyler pastes addresses, one per line (`email`, `Name <email>`, or two spreadsheet columns). Nothing is emailed yet. People who already said yes elsewhere can be added as "already said yes".
 2. **Invite email** (bulk, Tyler presses Send). One button, "I'm in". Tapping it opens `/im-in#t=…`, which marks the address interested. **No account, no password, no form.**
-3. **Sign-in email** to everyone who said yes (bulk, Tyler presses Send). One button, "Pick my sessions". It opens `/signin#t=…`, which signs them in, **creating a passwordless account on first use** (username from their name or email, email already confirmed), and lands on `/playtest/card-clash`. After the first send, anyone who says yes later gets this email at once.
-4. **The season page** `/playtest/card-clash`, in order: pick a **Discord welcome** time (required before anything else; picking another time moves the booking); **Join the Discord** (shown once a welcome is booked; the welcome's confirmation email carries the invite too); **How you'll play** (iPhone / Android / PC, Discord username optional); **Pick play sessions** (locked until the welcome is booked).
-5. Everything after that is the existing scheduling (§7): confirmation emails with calendar files, opt-in 4-hour reminders, the 15-minute Discord email, My sessions.
+3. **Sign-in email** to everyone who said yes (bulk, Tyler presses Send). One button, "Pick my sessions". It opens `/signin#t=…`, which signs them in to the season and lands on `/playtest/card-clash`. After the first send, anyone who says yes later gets this email at once.
+4. **The season page** `/playtest/card-clash`, in order: pick a **Discord welcome** time (required before anything else; picking another time moves the booking); **Join the Discord** (shown once a welcome is booked); **How you'll play** (iPhone / Android / PC, Discord username optional); **Pick play sessions** (locked until the welcome is booked). Bookings can be cancelled on the same page.
+5. Each booking gets a confirmation email (with a Google Calendar link), and every confirmed player gets an email with the Discord link about **15 minutes before**. A seat freed from a full time goes to the first person on its waitlist, who is emailed.
 
-Returning players with no password use **"Email me a sign-in link"** on `/login`. It works for any account, and for interested list members (who get their account when they use it).
+Signed out, the season page offers **"Email me a sign-in link"**. Only addresses on the season's list get one, and the page never says whether an address is on it.
 
 ### 17.2 Emails
-- The two group emails and the sign-in link email are **HTML with one big button** (plus a plain-text part). Wording is edited per group in admin: subject, heading, message, button. Admin has **Preview** and **Send me a test** (the test's "I'm in" goes to a harmless test page; its sign-in link signs Tyler in as himself).
-- Every group email has an **Unsubscribe** link (a one-tap page) and one-click `List-Unsubscribe` headers. Unsubscribed addresses get no more group emails and can't get an account from an old sign-in link.
-- **Daily limit** *(agent)*: group emails are bulk and go out at most `bulk_daily_limit` per rolling 24 hours (Admin → Settings, default 80). Resend's free plan allows 100 a day in total, so sign-up and reminder emails, which always go first, keep their room. A big list goes out over several days by itself.
+- The two season emails and the sign-in link email are **HTML with one big button** (plus a plain-text part). Wording is edited in admin: subject, heading, message, button. Admin has **Preview** and **Send test** (to an address Tyler types, prefilled with his account email; the test's button opens the season page).
+- Every season email has an **Unsubscribe** link (a one-tap page) and RFC 8058 one-click `List-Unsubscribe` headers. Unsubscribed addresses get no more season emails.
+- **Daily limit** *(agent)*: season emails are bulk and go out at most `bulk_daily_limit` per rolling 24 hours (Admin → Card Clash, default 80). Resend's free plan allows 100 a day in total, so booking emails and sign-in links, which always go first, keep their room. A big list goes out over several days by itself.
 - **Send is guarded**: the button says how many people are due, and the server refuses if that number changed (a double tap or a stale page can't send twice). Each person gets each email once.
+- Email is an outbox in SQLite, sent every 30 seconds through Resend with retries (5 tries, backing off). The key is the one the accounts API already has (`RESEND_API_KEY_GTX`): the go-live script copies it into `/opt/gametronyx-scores/email.env` (mode 600, never in the repo or the image). With no key, mail is recorded as not sent and admin says so.
 
 ### 17.3 Rules *(agent)*
-- Links carry signed, expiring, purpose-scoped tokens, never a session: "I'm in" lasts 90 days, unsubscribe a year, group sign-in links 21 days, log-in page links 24 hours. Sign-in links can be used more than once until they expire, so a second tap or a second device works.
-- Onboarding is a slot **kind** (`onboarding`, default 15 minutes, 20 seats) made in Admin → Sessions by ticking "Discord welcome". A group's **require welcome** switch makes it required for that game. While a player has play sessions, they can move their welcome but not drop it. Admins adding a player to a roster skip the rule.
-- A signed-in player who reaches the season page another way is added to the list (source `site`).
-- The game's `/schedule/<slug>` page points to the season page when the game has welcome slots (the group's slug is the game's slug).
-- Card Clash itself is seeded by the migration as a scheduled-playtest game, hidden from the showcase. Art, pitch and description are edited in Admin → Games; the season page's intro (how to get the build) in Admin → Playtest emails.
+- Link tokens are random, stored only as hashes, and scoped to one purpose: "I'm in" lasts 90 days, unsubscribe a year, the season's sign-in link 21 days, a link from the form 24 hours, a sign-in session 90 days. Sign-in links can be used more than once until they expire, so a second tap or a second device works. Signing in also counts as saying yes.
+- Welcome times and play sessions are made in Admin → Card Clash (kind **welcome**, 15 minutes and 20 seats by default; or **play session**, 60 minutes). The season's **require welcome** switch makes the welcome required. While a player has play sessions, they can move their welcome but not drop it. Cancelling a time emails everyone booked; moving a time emails them the new one.
+- The People list and rosters show emails to Tyler only (admin). Nothing public shows a playtester's email.
+- Admin rosters show name, email, Discord name and platforms per time.
+

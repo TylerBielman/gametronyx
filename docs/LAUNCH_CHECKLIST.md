@@ -268,17 +268,14 @@ bash /opt/gametronyx-scores/deploy/scores-admin.sh scores jerboa 30
 A season started this way is undone by the next deploy unless `server/seasons.json` says the same, so change seasons through the file.
 ## Part I — Card Clash season (Dec 19 to Jan 2)
 
-What players see and how it works is in DESIGN §17. Steps for you, in order:
+What players see and how it works is in DESIGN §17. It runs on Gametronyx's own server and went live by itself when the PR merged: no SSH, no deploy step, no key to paste (it reuses the Resend key the accounts server already has). Steps for you, all in **Admin → Card Clash**:
 
-1. **Ship the accounts API update** (EFdungeon PR for the Card Clash season). It needs the desktop and root SSH, like other backend deploys: in EFdungeon, `/deploy` with the backend named, or `bash deploy/accounts-server/deploy.sh`. The migration adds the Card Clash game and its email group; nothing is emailed.
-2. **Then merge the gametronyx PR** (Claude does this once the API is live, so the new pages never call an API that isn't there yet).
-3. **Admin → Settings → Discord**: paste the permanent invite link (Discord server → Invite People → Edit invite link → Expire after: Never). Players see it once they book a welcome.
-4. **Admin → Games → Card Clash**: add art, a one-line pitch and a description if you like.
-5. **Admin → Sessions → New session**: game Card Clash, tick **Discord welcome** (15 minutes, 20 seats) for each welcome time. Then add the play sessions without the tick.
-6. **Admin → Playtest emails**:
-   - **Add people**: paste the list.
-   - **Invite email**: check the wording, **Preview**, **Send me a test**, tap the button in your inbox, then **Send to N people**.
-   - **Season page**: write the intro (how players get the build).
-   - When you're ready for people to pick sessions, the **Sign-in email**: test it, then **Send**. People who say yes later get it automatically.
-7. Watch the counts at the top of Playtest emails, and the People list (platforms, Discord names, who booked a welcome).
-8. After Jan 2: untick **Season open** on the season page.
+1. **Season page**: paste the permanent Discord invite (Discord server → Invite People → Edit invite link → Expire after: Never), check the dates and pitch, and write the intro (how players get the build). **Save season page**.
+2. **Welcome times and sessions**: add each 15-minute **Discord welcome** time, then the **play sessions**.
+3. **Add people**: paste the list.
+4. **Invite email**: check the wording, **Preview**, **Send test** to yourself, tap the button in your inbox, then **Send to N people**.
+5. When you're ready for people to pick sessions, the **Sign-in email**: test it, then **Send**. People who say yes later get it automatically.
+6. Watch the counts at the top, the People list (platforms, Discord names, who booked a welcome) and **Who** on each time.
+7. After Jan 2: untick **Season open**.
+
+If a red note at the top says email isn't switched on, the accounts server's `.env.production` has no `RESEND_API_KEY_GTX`; tell Claude.

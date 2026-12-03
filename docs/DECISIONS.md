@@ -62,6 +62,7 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 | # | Topic | Decision |
 |---|---|---|
 | U31 | Card Clash playtest season | Dec 19 to Jan 2. Gametronyx captures playtesters, lets them pick sessions including a **mandatory 15-minute Discord welcome**, and invites them to Discord. One bulk invite email with a single "I'm in" button, then one sign-in email with a single button. Minimal account fuss: **passwordless sign-in by email link** (DESIGN §17) |
+| U32 | Where Card Clash lives | Gametronyx's **own server** (`server/`, scores.gametronyx.com), Card Clash only, not the shared accounts API. Tyler, 2026-12-03: "it should have its own backend" |
 
 ## Agent calls (for Tyler's review)
 
@@ -129,12 +130,13 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 | A60 | External cartridges are public like the others, Play sits behind login (U7) and opens the game's own URL in a new tab | Same gate as today's games; there is no handoff to an external site |
 | A61 | Milestones are code: `.github/milestones.json`, synced by `.github/workflows/milestones.yml` on merge | Agents can't create milestones through the GitHub tools they have; the file also records the roadmap |
 | A62 | Issue #34: a cartridge's **Insert and play** on the showcase starts the game itself (the same handoff as `/play`), instead of opening `/play` to pick it again. Logged out, the game rides through login as `/play?launch=<slug>`, which starts it once and drops the parameter so Back doesn't relaunch. Open playtests with handoff off get no button, as on `/play` | Tyler: "Don't make me look at a different screen and pick again" |
-| A63 | Card Clash season (DESIGN §17): passwordless accounts are created on first use of a group sign-in link, with a username taken from the name on the list or the email, and the email already confirmed | Tyler: minimize account creation and fuss. The emailed link proves the address |
+| A63 | Card Clash season (DESIGN §17): playtesters get **no Gametronyx account**; an emailed sign-in link gives them a 90-day season session. Only people on the list can get a link | Tyler: minimize account creation and fuss. The emailed link proves the address, and U32 keeps the accounts API out of it |
 | A64 | The welcome is required **before** picking other sessions, not before attending them. Picking another welcome moves it; it can't be dropped while play sessions are booked | Matches the brief; simple for players |
 | A65 | Group emails are HTML with one button, an unsubscribe link and one-click `List-Unsubscribe` headers; they go out at most `bulk_daily_limit` (80) a day, transactional mail first | Resend free is 100/day (U4). Bulk mail without unsubscribe hurts delivery |
-| A66 | Link lifetimes: "I'm in" 90 days, unsubscribe a year, group sign-in 21 days, log-in page link 24 hours. Sign-in links are reusable until they expire | Long enough for the season; a second tap still works |
-| A67 | The Discord invite shows on the season page once a welcome is booked, and is in the welcome's confirmation email | "Pick the sessions and get a Discord invitation" |
+| A66 | Link lifetimes: "I'm in" 90 days, unsubscribe a year, season sign-in 21 days, a link from the form 24 hours. Tokens are random and stored hashed. Sign-in links are reusable until they expire | Long enough for the season; a second tap still works; no signing secret to manage |
+| A67 | The Discord invite shows on the season page once a welcome is booked, and is in every booking email and the 15-minute email | "Pick the sessions and get a Discord invitation" |
 | A68 | Unsubscribe needs one tap on its page; the mail app's one-click header unsubscribes directly | Link scanners open links; they shouldn't unsubscribe people |
+| A69 | The playtest server reuses the accounts server's Resend key: the go-live copies `RESEND_API_KEY_GTX` into a mode-600 `email.env` on the box | No paste step for Tyler; the key stays out of the repo and the image |
 
 ## Open items
 None block the design. Values Tyler supplies at setup (DESIGN §12): the Discord server ID and invite, the bot token, the Resend key, the GitHub token, and the GoDaddy DNS records.
