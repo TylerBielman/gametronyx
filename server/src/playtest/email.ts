@@ -146,7 +146,7 @@ export function signinLinkMail(to: string, name: string | null, url: string, ttl
   };
 }
 
-/** Plain-text notices about bookings (confirmed, waitlisted, a seat opened, Discord in 15 minutes, changes). */
+/** Plain-text notices about bookings (confirmed, waitlisted, a seat opened, the 10-minute reminder, changes). */
 export function noticeMail(to: string, subject: string, name: string | null, lines: string[]): Mail {
   return { to, subject, text: `${greeting(name)}\n\n${lines.filter(Boolean).join('\n\n')}${SIGNATURE}` };
 }

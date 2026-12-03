@@ -193,6 +193,10 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
       db.prepare(`UPDATE pt_seasons SET invite_button = 'Pick my sessions' WHERE slug = 'card-clash'`).run();
     }
   },
+  // 4: reminder opt-out (Tyler, 2026-12-03). Everyone starts opted in; existing people and bookings are untouched.
+  (db) => {
+    db.exec('ALTER TABLE pt_people ADD COLUMN reminders INTEGER NOT NULL DEFAULT 1');
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

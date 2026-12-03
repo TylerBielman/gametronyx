@@ -98,7 +98,7 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function save(next: { platforms?: Platform[]; discord_name?: string | null }) {
+  async function save(next: { platforms?: Platform[]; discord_name?: string | null; reminders?: boolean }) {
     setBusy(true);
     setError(null);
     try {
@@ -167,6 +167,16 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
           Save
         </button>
       </form>
+      <label className="mt-5 flex cursor-pointer items-start gap-3">
+        <input
+          type="checkbox"
+          className="mt-1 h-5 w-5 accent-[var(--red)]"
+          checked={page.me.reminders}
+          disabled={busy}
+          onChange={(e) => void save({ reminders: e.target.checked })}
+        />
+        <span>Email me a reminder 10 minutes before each session</span>
+      </label>
       {saved && !busy && (
         <p role="status" className="mt-2 text-sm text-ok">
           Saved.
@@ -222,7 +232,7 @@ function ConfirmSheet({
           <dd>{lengthLabel(slot.duration_min)} on Discord</dd>
         </div>
       </dl>
-      <p className="mb-6 text-sm text-fg-3">We'll email you the details, and a reminder with the Discord link 15 minutes before.</p>
+      <p className="mb-6 text-sm text-fg-3">We'll email you the details{page.me.reminders ? ', and a reminder with the Discord link 10 minutes before' : ''}.</p>
       <div className="flex flex-wrap gap-3">
         <button type="button" className="btn primary flex-1" onClick={confirm} disabled={busy}>
           {busy ? 'Saving…' : slot.seats_left > 0 ? 'Confirm' : 'Join waitlist'}
