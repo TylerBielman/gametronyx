@@ -656,3 +656,31 @@ Tyler's goal (2026-10-08): friends who host their games on their own URLs tell T
 ### 16.3 Limits *(agent)*
 - Screenshots: 30 s page timeout, downloads blocked, images stored on the box and served by the server's own nginx site.
 - If the page has no usable text, the pitch starts empty for Tyler to write.
+
+---
+
+## 17. Playtest seasons: Card Clash (Dec 19 to Jan 2, 2026)
+
+Tyler's goal (2026-12-03): a playtest season for **Card Clash**, a mobile and PC game handed out to players directly (not hosted on Gametronyx). Gametronyx captures who the playtesters are, lets them pick sessions, including a **mandatory 15-minute Discord welcome**, and gets them into Discord, with as little account fuss as possible. The API half lives in `EFdungeon/backend` (groups service, migration `0011`), like the rest of accounts and scheduling.
+
+### 17.1 Flow
+1. **The list.** In **Admin → Playtest emails**, Tyler pastes addresses, one per line (`email`, `Name <email>`, or two spreadsheet columns). Nothing is emailed yet. People who already said yes elsewhere can be added as "already said yes".
+2. **Invite email** (bulk, Tyler presses Send). One button, "I'm in". Tapping it opens `/im-in#t=…`, which marks the address interested. **No account, no password, no form.**
+3. **Sign-in email** to everyone who said yes (bulk, Tyler presses Send). One button, "Pick my sessions". It opens `/signin#t=…`, which signs them in, **creating a passwordless account on first use** (username from their name or email, email already confirmed), and lands on `/playtest/card-clash`. After the first send, anyone who says yes later gets this email at once.
+4. **The season page** `/playtest/card-clash`, in order: pick a **Discord welcome** time (required before anything else; picking another time moves the booking); **Join the Discord** (shown once a welcome is booked; the welcome's confirmation email carries the invite too); **How you'll play** (iPhone / Android / PC, Discord username optional); **Pick play sessions** (locked until the welcome is booked).
+5. Everything after that is the existing scheduling (§7): confirmation emails with calendar files, opt-in 4-hour reminders, the 15-minute Discord email, My sessions.
+
+Returning players with no password use **"Email me a sign-in link"** on `/login`. It works for any account, and for interested list members (who get their account when they use it).
+
+### 17.2 Emails
+- The two group emails and the sign-in link email are **HTML with one big button** (plus a plain-text part). Wording is edited per group in admin: subject, heading, message, button. Admin has **Preview** and **Send me a test** (the test's "I'm in" goes to a harmless test page; its sign-in link signs Tyler in as himself).
+- Every group email has an **Unsubscribe** link (a one-tap page) and one-click `List-Unsubscribe` headers. Unsubscribed addresses get no more group emails and can't get an account from an old sign-in link.
+- **Daily limit** *(agent)*: group emails are bulk and go out at most `bulk_daily_limit` per rolling 24 hours (Admin → Settings, default 80). Resend's free plan allows 100 a day in total, so sign-up and reminder emails, which always go first, keep their room. A big list goes out over several days by itself.
+- **Send is guarded**: the button says how many people are due, and the server refuses if that number changed (a double tap or a stale page can't send twice). Each person gets each email once.
+
+### 17.3 Rules *(agent)*
+- Links carry signed, expiring, purpose-scoped tokens, never a session: "I'm in" lasts 90 days, unsubscribe a year, group sign-in links 21 days, log-in page links 24 hours. Sign-in links can be used more than once until they expire, so a second tap or a second device works.
+- Onboarding is a slot **kind** (`onboarding`, default 15 minutes, 20 seats) made in Admin → Sessions by ticking "Discord welcome". A group's **require welcome** switch makes it required for that game. While a player has play sessions, they can move their welcome but not drop it. Admins adding a player to a roster skip the rule.
+- A signed-in player who reaches the season page another way is added to the list (source `site`).
+- The game's `/schedule/<slug>` page points to the season page when the game has welcome slots (the group's slug is the game's slug).
+- Card Clash itself is seeded by the migration as a scheduled-playtest game, hidden from the showcase. Art, pitch and description are edited in Admin → Games; the season page's intro (how to get the build) in Admin → Playtest emails.

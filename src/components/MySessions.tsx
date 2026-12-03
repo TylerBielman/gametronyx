@@ -62,7 +62,9 @@ function SessionRow({ session, onChange }: { session: MySession; onChange: (msg:
     <li className="panel p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-display uppercase tracking-wide">{slot.game_name}</p>
+          <p className="font-display uppercase tracking-wide">
+            {slot.kind === 'onboarding' ? `${slot.game_name}: Discord welcome` : slot.game_name}
+          </p>
           <p className="text-sm text-fg-2">
             {whenLabel(slot.starts_at, slot.ends_at)} · {lengthLabel(slot.duration_min)}
           </p>

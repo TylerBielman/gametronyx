@@ -4,6 +4,7 @@ import RequireAdmin from './components/RequireAdmin';
 import AdminActivity from './pages/admin/Activity';
 import AdminCodes from './pages/admin/Codes';
 import AdminGames from './pages/admin/Games';
+import AdminGroups from './pages/admin/Groups';
 import AdminLayout from './pages/admin/AdminLayout';
 import AdminPlayers from './pages/admin/Players';
 import AdminRequests from './pages/admin/Requests';
@@ -11,16 +12,20 @@ import AdminSettings from './pages/admin/Settings';
 import AdminSlots from './pages/admin/Slots';
 import RequireAuth from './components/RequireAuth';
 import AddEmail from './pages/AddEmail';
+import ImIn from './pages/ImIn';
 import Join from './pages/Join';
 import Login from './pages/Login';
 import Logout from './pages/Logout';
 import Me from './pages/Me';
 import NotFound from './pages/NotFound';
 import Play from './pages/Play';
+import PlaytestGroup from './pages/PlaytestGroup';
 import Privacy from './pages/Privacy';
 import RequestInvite from './pages/RequestInvite';
 import { GameSchedule, ScheduleMenu } from './pages/Schedule';
 import Reset from './pages/Reset';
+import SignIn from './pages/SignIn';
+import Unsubscribe from './pages/Unsubscribe';
 import Showcase from './pages/Showcase';
 import VerifyEmail from './pages/VerifyEmail';
 
@@ -36,6 +41,17 @@ export default function App() {
         <Route path="/reset" element={<Reset />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/privacy" element={<Privacy />} />
+        <Route path="/im-in" element={<ImIn />} />
+        <Route path="/unsubscribe" element={<Unsubscribe />} />
+        <Route path="/signin" element={<SignIn />} />
+        <Route
+          path="/playtest/:slug"
+          element={
+            <RequireAuth>
+              <PlaytestGroup />
+            </RequireAuth>
+          }
+        />
         <Route
           path="/add-email"
           element={
@@ -91,6 +107,7 @@ export default function App() {
           <Route path="requests" element={<AdminRequests />} />
           <Route path="games" element={<AdminGames />} />
           <Route path="slots" element={<AdminSlots />} />
+          <Route path="groups" element={<AdminGroups />} />
           <Route path="settings" element={<AdminSettings />} />
         </Route>
         <Route path="*" element={<NotFound />} />

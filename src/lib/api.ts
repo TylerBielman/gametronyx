@@ -54,6 +54,8 @@ export interface Slot {
   seats_left: number;
   waitlist_count: number;
   status: string;
+  /** 'onboarding' is a short Discord welcome a playtest group can require first. */
+  kind?: 'session' | 'onboarding';
   my_signup: MySignup | null;
 }
 
@@ -68,6 +70,43 @@ export interface MySession {
   signup: MySignup;
   slot: Slot;
   join: JoinInfo | null;
+}
+
+export type Platform = 'iphone' | 'android' | 'pc';
+
+/** A playtest season's page (Card Clash, DESIGN §17). */
+export interface GroupPage {
+  slug: string;
+  name: string;
+  dates: string;
+  intro: string;
+  game_slug: string;
+  game_name: string;
+  game_pitch: string;
+  game_description: string;
+  art_url: string | null;
+  require_onboarding: boolean;
+  has_onboarding: boolean;
+  discord_invite_url: string | null;
+  platforms: Platform[];
+  discord_name: string | null;
+  onboarding_slots: Slot[];
+  sessions: Slot[];
+}
+
+export interface InterestResult {
+  group: string | null;
+  game: string | null;
+  dates: string | null;
+  test: boolean;
+  already: boolean;
+  signin_sent: boolean;
+}
+
+export interface EmailLinkResult {
+  access_token: string;
+  next: string;
+  created: boolean;
 }
 
 export interface InviteRequestInput {
@@ -186,6 +225,17 @@ export const api = {
   setReminder: (token: string, signupId: number, remind_4h: boolean) =>
     request<MySession>(`/playtests/signups/${signupId}`, { method: 'PATCH', json: { remind_4h }, token }),
   mySessions: (token: string) => request<MySession[]>('/playtests/me', { token }),
+  // Card Clash season: one-button emails and passwordless sign-in (DESIGN §17).
+  interest: (linkToken: string) => request<InterestResult>('/groups/interest', { json: { token: linkToken } }),
+  unsubscribe: (linkToken: string) =>
+    request<{ ok: boolean; group: string | null }>('/groups/unsubscribe', { json: { token: linkToken } }),
+  emailLink: (email: string, next?: string) =>
+    request<{ ok: boolean }>('/auth/email-link', { json: { email, next: next ?? null } }),
+  redeemEmailLink: (linkToken: string, timezone: string | null) =>
+    request<EmailLinkResult>('/auth/email-link/redeem', { json: { token: linkToken, timezone } }),
+  group: (token: string, slug: string) => request<GroupPage>(`/groups/${slug}`, { token }),
+  saveGroupMe: (token: string, slug: string, patch: { platforms?: Platform[]; discord_name?: string | null }) =>
+    request<GroupPage>(`/groups/${slug}/me`, { method: 'PUT', json: patch, token }),
   handoff: (token: string, game_slug: string) =>
     request<{ code: string; expires_in: number; launch_url: string }>('/auth/handoff', {
       json: { game_slug },

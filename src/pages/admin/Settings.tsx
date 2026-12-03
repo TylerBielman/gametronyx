@@ -37,6 +37,7 @@ export default function Settings() {
           alert_invite_request: s.alert_invite_request,
           alert_playtest_signup: s.alert_playtest_signup,
           alert_playtest_cancel: s.alert_playtest_cancel,
+          bulk_daily_limit: Number(s.bulk_daily_limit),
         }),
       'Settings saved.',
     ).then((ok) => ok && reload());
@@ -71,6 +72,18 @@ export default function Settings() {
           <Field label="Length (min)" type="number" min={15} max={480} step={15} value={s.default_slot_minutes} onChange={(e) => setS({ ...s, default_slot_minutes: Number(e.target.value) })} />
           <Field label="Seats" type="number" min={1} max={100} value={s.default_slot_seats} onChange={(e) => setS({ ...s, default_slot_seats: Number(e.target.value) })} />
         </div>
+      </Panel>
+      <Panel className="mb-6">
+        <h2 className="mb-4 font-display text-lg uppercase tracking-wide">Playtest emails</h2>
+        <Field
+          label="Bulk emails per day"
+          type="number"
+          min={0}
+          max={10000}
+          value={s.bulk_daily_limit}
+          onChange={(e) => setS({ ...s, bulk_daily_limit: Number(e.target.value) })}
+          hint="Resend's free plan sends 100 emails a day in total. 80 leaves room for sign-ups and reminders; a bigger list goes out over a few days on its own."
+        />
       </Panel>
       <Panel className="mb-6">
         <h2 className="mb-4 font-display text-lg uppercase tracking-wide">Email me when…</h2>

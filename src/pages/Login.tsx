@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import EmailLinkForm from '../components/EmailLinkForm';
 import { safeNext } from '../components/RequireAuth';
 import { Field, Notice, PageHeader, Panel } from '../components/ui';
 import { ApiError } from '../lib/api';
@@ -66,6 +67,11 @@ export default function Login() {
           <Link to="/reset">Forgot password?</Link>
           <Link to="/join">I have an invite code</Link>
         </div>
+      </Panel>
+      <Panel className="mt-6">
+        <h2 className="mb-2 font-display text-lg uppercase tracking-wide">No password? No problem</h2>
+        <p className="mb-4 text-sm text-fg-2">We'll email you a link that signs you straight in.</p>
+        <EmailLinkForm next={next} />
       </Panel>
     </div>
   );

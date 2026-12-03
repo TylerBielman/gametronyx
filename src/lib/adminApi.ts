@@ -102,6 +102,57 @@ export interface SlotInput {
   notes?: string | null;
   status?: 'open' | 'draft';
   repeat_weeks?: number;
+  kind?: 'session' | 'onboarding';
+}
+
+export type GroupEmailKind = 'invite' | 'signin';
+
+export interface GroupCopy {
+  invite_subject: string;
+  invite_heading: string;
+  invite_body: string;
+  invite_button: string;
+  signin_subject: string;
+  signin_heading: string;
+  signin_body: string;
+  signin_button: string;
+}
+
+export interface AdminGroup extends GroupCopy {
+  id: number;
+  slug: string;
+  name: string;
+  game_slug: string;
+  dates: string;
+  intro: string;
+  status: 'active' | 'closed';
+  require_onboarding: boolean;
+  signin_launched_at: string | null;
+  members: number;
+  invite_due: number;
+  invited: number;
+  interested: number;
+  signin_due: number;
+  signed_in: number;
+  unsubscribed: number;
+  with_welcome: number;
+}
+
+export interface GroupMember {
+  id: number;
+  email: string;
+  name: string | null;
+  username: string | null;
+  source: 'list' | 'site';
+  invite_sent_at: string | null;
+  interested_at: string | null;
+  signin_sent_at: string | null;
+  first_signin_at: string | null;
+  unsubscribed_at: string | null;
+  platforms: string[];
+  discord_name: string | null;
+  welcome_at: string | null;
+  sessions: number;
 }
 
 export interface Settings {
@@ -112,6 +163,7 @@ export interface Settings {
   alert_invite_request: boolean;
   alert_playtest_signup: boolean;
   alert_playtest_cancel: boolean;
+  bulk_daily_limit: number;
   discord_bot_configured: boolean;
   email_configured: boolean;
   github_configured: boolean;
@@ -164,6 +216,24 @@ export const admin = {
   rosterRemove: (t: T, id: number, signupId: number) =>
     request<RosterEntry[]>(`/admin/playtests/slots/${id}/roster/${signupId}`, { method: 'DELETE', token: t }),
   channels: (t: T) => request<{ id: string; name: string }[]>('/admin/discord/channels', { token: t }),
+
+  groups: (t: T) => request<AdminGroup[]>('/admin/groups', { token: t }),
+  editGroup: (t: T, id: number, patch: Partial<AdminGroup>) =>
+    request<AdminGroup>(`/admin/groups/${id}`, { method: 'PATCH', json: patch, token: t }),
+  groupMembers: (t: T, id: number) => request<GroupMember[]>(`/admin/groups/${id}/members`, { token: t }),
+  addGroupMembers: (t: T, id: number, text: string, interested: boolean) =>
+    request<{ added: number; already: number; invalid: string[] }>(`/admin/groups/${id}/members`, {
+      json: { text, interested },
+      token: t,
+    }),
+  removeGroupMember: (t: T, id: number, memberId: number) =>
+    request<{ ok: boolean }>(`/admin/groups/${id}/members/${memberId}`, { method: 'DELETE', token: t }),
+  previewGroupEmail: (t: T, id: number, kind: GroupEmailKind) =>
+    request<{ subject: string; html: string; text: string }>(`/admin/groups/${id}/preview/${kind}`, { token: t }),
+  testGroupEmail: (t: T, id: number, kind: GroupEmailKind) =>
+    request<{ ok: boolean; to: string }>(`/admin/groups/${id}/test/${kind}`, { method: 'POST', token: t }),
+  sendGroupEmail: (t: T, id: number, kind: GroupEmailKind, expected: number) =>
+    request<AdminGroup>(`/admin/groups/${id}/send`, { json: { kind, expected }, token: t }),
 
   settings: (t: T) => request<Settings>('/admin/settings', { token: t }),
   saveSettings: (t: T, values: Partial<Settings>) => request<Settings>('/admin/settings', { method: 'PUT', json: values, token: t }),
