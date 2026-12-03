@@ -64,6 +64,7 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 | U31 | Card Clash playtest season | Dec 19 to Jan 2. Gametronyx captures playtesters, lets them pick sessions including a **mandatory 15-minute Discord welcome**, and invites them to Discord. One bulk invite email with a single "I'm in" button, then one sign-in email with a single button. Minimal account fuss: **passwordless sign-in by email link** (DESIGN §17) |
 | U32 | Where Card Clash lives | Gametronyx's **own server** (`server/`, scores.gametronyx.com), Card Clash only, not the shared accounts API. Tyler, 2026-12-03: "it should have its own backend" |
 | U33 | Card Clash flow, revised | One email with **two links**: an explainer video and Pick my sessions (which signs them straight in). **No Discord welcome.** The video is an unlisted YouTube link set in admin, not hosted on Gametronyx. Replaces U31's welcome and two-email flow (Tyler, 2026-12-03) |
+| U34 | Card Clash reminders | An email **10 minutes before** each booked session, with an opt-out on the Card Clash page (Tyler, 2026-12-03) |
 
 ## Agent calls (for Tyler's review)
 

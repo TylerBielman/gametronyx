@@ -54,6 +54,8 @@ export interface PersonRow {
   platforms: string;
   discord_name: string | null;
   timezone: string | null;
+  /** 1: email a reminder 10 minutes before each booked session. */
+  reminders: number;
   created_at: string;
 }
 
@@ -84,6 +86,8 @@ interface SignupRow {
 export type EmailKind = 'invite' | 'signin';
 export const EMAIL_KINDS: EmailKind[] = ['invite', 'signin'];
 export const PLATFORMS = ['iphone', 'android', 'pc'] as const;
+/** The reminder goes this long before a session (Tyler, 2026-12-03). */
+export const REMINDER_MINUTES = 10;
 
 const DAY = 86_400_000;
 export const TTL = {
@@ -348,7 +352,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       discord_invite_url: !s.require_welcome || welcome ? s.discord_invite : null,
       video_url: s.video_url,
       video_label: s.video_label,
-      me: { name: p.name, email: p.email, platforms: splitPlatforms(p.platforms), discord_name: p.discord_name },
+      me: { name: p.name, email: p.email, platforms: splitPlatforms(p.platforms), discord_name: p.discord_name, reminders: !!p.reminders },
       welcome_slots: s.status === 'active' ? upcomingSlots(s.slug, 'welcome').map((slot) => slotOut(s, slot, p.id)) : [],
       sessions: s.status === 'active' ? upcomingSlots(s.slug, 'session').map((slot) => slotOut(s, slot, p.id)) : [],
     };
@@ -422,7 +426,11 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     personForSession: (token: string) => personFor(token, 'session'),
     page,
 
-    saveMe(p: PersonRow, body: { platforms?: unknown; discord_name?: unknown; name?: unknown }) {
+    saveMe(p: PersonRow, body: { platforms?: unknown; discord_name?: unknown; name?: unknown; reminders?: unknown }) {
+      if (body.reminders !== undefined) {
+        if (typeof body.reminders !== 'boolean') throw new PlaytestError(400, 'Reminders are on or off.');
+        db.prepare('UPDATE pt_people SET reminders = ? WHERE id = ?').run(body.reminders ? 1 : 0, p.id);
+      }
       if (body.platforms !== undefined) {
         if (!Array.isArray(body.platforms) || body.platforms.some((x) => !(PLATFORMS as readonly unknown[]).includes(x)))
           throw new PlaytestError(400, 'Pick iPhone, Android or PC.');
@@ -757,7 +765,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         .map((r) => ({ ...(r as Record<string, unknown>), platforms: splitPlatforms(String((r as { platforms: string }).platforms)) }));
     },
 
-    /** Every minute: the "starts in 15 minutes" email with the Discord link, once per booking. */
+    /** Every 30 seconds: the reminder 10 minutes before, with the Discord link, once per booking. People who turned
+     *  reminders off are skipped (and marked, so switching back on later doesn't send a late one). */
     queueStartingSoon() {
       const at = now().getTime();
       const rows = db
@@ -765,18 +774,18 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           `SELECT g.id AS signup_id, g.person_id, s.* FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
            WHERE g.status = 'confirmed' AND g.join_sent_at IS NULL AND s.status = 'open' AND s.starts_at > ? AND s.starts_at <= ?`,
         )
-        .all(new Date(at - 5 * 60_000).toISOString(), new Date(at + 15 * 60_000).toISOString()) as unknown as (SlotRow & { signup_id: number; person_id: number })[];
+        .all(new Date(at - 5 * 60_000).toISOString(), new Date(at + REMINDER_MINUTES * 60_000).toISOString()) as unknown as (SlotRow & { signup_id: number; person_id: number })[];
       let queued = 0;
       for (const row of rows) {
         tx(() => {
           const s = season(row.season);
           const p = personById(row.person_id);
           db.prepare('UPDATE pt_signups SET join_sent_at = ? WHERE id = ?').run(iso(), row.signup_id);
-          if (!p) return;
+          if (!p || !p.reminders) return;
           enqueue(
             db,
             noticeMail(p.email, `Starting soon: ${slotLabel(s, row)}`, p.name, [
-              `${slotLabel(s, row)} starts in about 15 minutes.`,
+              `${slotLabel(s, row)} starts in about ${REMINDER_MINUTES} minutes.`,
               s.discord_invite ? `Join on Discord: ${s.discord_invite}` : '',
               row.channel ? `Channel: ${row.channel}` : '',
               row.notes ?? '',

@@ -316,7 +316,7 @@ function Times({ version, onChanged }: { version: number; onChanged: () => void 
     <Panel className="mb-6">
       <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Sessions</h2>
       <p className="mb-4 text-sm text-fg-2">
-        Players pick as many as suit them. Booked players get an email with the Discord link 15 minutes before.
+        Players pick as many as suit them. Booked players get a reminder with the Discord link 10 minutes before, unless they turned reminders off.
       </p>
       {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}

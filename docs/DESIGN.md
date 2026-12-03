@@ -669,7 +669,7 @@ Tyler's goal (2026-12-03): a playtest season for **Card Clash**, a mobile and PC
 1. **The list.** In **Admin → Card Clash**, Tyler pastes addresses, one per line (`email`, `Name <email>`, or two spreadsheet columns). Nothing is emailed yet.
 2. **The playtest email** (bulk, Tyler presses Send) has **two links**: an **explainer video** (an unlisted YouTube link set in admin, shown above the button) and the **Pick my sessions** button. The button opens `/signin#t=…`, which signs them in to the season and lands on `/playtest/card-clash`. **No account, no password, no form.** Signing in counts as a yes.
 3. **The season page** `/playtest/card-clash`: the intro and the video, **Join the Discord**, **How you'll play** (iPhone / Android / PC, Discord username optional) and **Pick play sessions**. Bookings can be cancelled on the same page.
-4. Each booking gets a confirmation email (with a Google Calendar link), and every confirmed player gets an email with the Discord link about **15 minutes before**. A seat freed from a full time goes to the first person on its waitlist, who is emailed.
+4. Each booking gets a confirmation email (with a Google Calendar link), and every confirmed player gets a **reminder 10 minutes before** with the Discord link, unless they untick "Email me a reminder" on the season page (on by default). A seat freed from a full time goes to the first person on its waitlist, who is emailed.
 
 There is **no Discord welcome** any more (U33 replaces U31's mandatory welcome). The server still supports one (`require_welcome`, slot kind `welcome`) but admin no longer offers it. The earlier "I'm in" page `/im-in` and the second sign-in email remain in the server for links already out, and are not used.
 

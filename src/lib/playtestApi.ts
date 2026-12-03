@@ -28,7 +28,7 @@ export interface SeasonPage {
   /** The explainer video (an unlisted YouTube link), if Tyler set one. */
   video_url: string | null;
   video_label: string;
-  me: { name: string | null; email: string; platforms: Platform[]; discord_name: string | null };
+  me: { name: string | null; email: string; platforms: Platform[]; discord_name: string | null; reminders: boolean };
   welcome_slots: SeasonSlot[];
   sessions: SeasonSlot[];
 }
@@ -78,7 +78,7 @@ export const playtestApi = {
   redeem: (token: string, timezone: string | null) =>
     request<{ session: string; season: string }>('/playtest/redeem', { json: { token, timezone }, base }),
   me: (session: string) => request<SeasonPage>('/playtest/me', { token: session, base }),
-  saveMe: (session: string, patch: { platforms?: Platform[]; discord_name?: string | null }) =>
+  saveMe: (session: string, patch: { platforms?: Platform[]; discord_name?: string | null; reminders?: boolean }) =>
     request<SeasonPage>('/playtest/me', { method: 'PUT', json: patch, token: session, base }),
   book: (session: string, slotId: number) =>
     request<{ slot: SeasonSlot; message: string; page: SeasonPage }>(`/playtest/slots/${slotId}/book`, {

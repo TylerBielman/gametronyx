@@ -269,6 +269,24 @@ describe('booking', () => {
     expect(outbox('season_starting')[0].text).toContain('https://discord.gg/cardclash');
   });
 
+  it('sends the reminder 10 minutes before, and not to someone who turned reminders off', async () => {
+    const play = await slot('session', 1);
+    const a = await signIn('a@example.test');
+    const b = await signIn('b@example.test');
+    expect((await call('GET', `${S}/me`, b)).json().me.reminders).toBe(true);
+    expect((await call('PUT', `${S}/me`, b, { reminders: false })).json().me.reminders).toBe(false);
+    expect((await call('PUT', `${S}/me`, b, { reminders: 'no' })).statusCode).toBe(400);
+    await call('POST', `${S}/slots/${play}/book`, a);
+    await call('POST', `${S}/slots/${play}/book`, b);
+    const service = playtestService(db, { site: 'https://gametronyx.com', api: 'https://scores.gametronyx.com' }, now);
+    clock += 49 * 60_000; // 11 minutes before
+    expect(service.queueStartingSoon()).toBe(0);
+    clock += 60_000; // 10 minutes before
+    expect(service.queueStartingSoon()).toBe(1);
+    expect(outbox('season_starting').map((r) => r.to_email)).toEqual(['a@example.test']);
+    expect(outbox('season_starting')[0].text).toContain('starts in about 10 minutes');
+  });
+
   it('admin can see the roster and cancel a time, telling everyone booked', async () => {
     const w = await slot('welcome', 24);
     const session = await signIn('a@example.test');

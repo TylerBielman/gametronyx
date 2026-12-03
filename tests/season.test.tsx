@@ -40,7 +40,7 @@ const page = (extra = {}) => ({
   discord_invite_url: null,
   video_url: null,
   video_label: 'Watch the video',
-  me: { name: 'Sam', email: 'sam@example.test', platforms: [], discord_name: null },
+  me: { name: 'Sam', email: 'sam@example.test', platforms: [], discord_name: null, reminders: true },
   welcome_slots: [slot(1, 'welcome')],
   sessions: [slot(2, 'session')],
   ...extra,
@@ -197,6 +197,20 @@ describe('the season page', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'PC' }));
     await waitFor(() => expect(bodyOf(fetch, '/playtest/me')).toEqual({ platforms: ['pc'] }));
     expect(await screen.findByRole('button', { name: '✓ PC' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('turns reminders off with one tap', async () => {
+    saveSession({ season: 'card-clash', token: 'sess' });
+    const fetch = mockApi([
+      { path: '/playtest/me', body: page() },
+      { method: 'PUT', path: '/playtest/me', body: page({ me: { ...page().me, reminders: false } }) },
+    ]);
+    renderAt('/playtest/card-clash', route);
+    const box = await screen.findByRole('checkbox', { name: 'Email me a reminder 10 minutes before each session' });
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    await waitFor(() => expect(bodyOf(fetch, '/playtest/me')).toEqual({ reminders: false }));
+    await waitFor(() => expect(box).not.toBeChecked());
   });
 
   it('an ended session goes back to the sign-in form', async () => {
