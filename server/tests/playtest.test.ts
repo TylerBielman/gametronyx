@@ -97,7 +97,7 @@ describe('the list', () => {
     expect(await addPeople('A@example.test\nc@example.test')).toEqual({ added: 1, already: 1, invalid: [] });
     const season = (await call('GET', A, 'tyler')).json();
     expect(season.stats).toMatchObject({ people: 3, invite_due: 3, interested: 0 });
-    expect(season.invite_button).toBe("I'm in");
+    expect(season).toMatchObject({ invite_button: 'Pick my sessions', require_welcome: false, video_url: null });
   });
 });
 
@@ -116,7 +116,7 @@ describe('the invite email', () => {
       ['a@example.test', 1],
       ['b@example.test', 1],
     ]);
-    expect(rows[0].html).toContain("I&#x27;m in</a>");
+    expect(rows[0].html).toContain('Pick my sessions</a>');
     expect(JSON.parse(rows[0].headers!)).toEqual({
       'List-Unsubscribe': expect.stringMatching(/^<https:\/\/scores\.gametronyx\.com\/api\/playtest\/unsubscribe\/one-click\?t=/),
       'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
@@ -125,25 +125,27 @@ describe('the invite email', () => {
     expect((await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 0 })).statusCode).toBe(400);
   });
 
-  it("I'm in saves interest; after the sign-in email has gone, a late yes gets it straight away", async () => {
-    await addPeople('a@example.test\nb@example.test');
-    await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 2 });
-    const [a, b] = outbox('season_invite');
+  it('carries the explainer video above the Pick my sessions button, which signs people straight in', async () => {
+    expect((await call('PATCH', A, 'tyler', { video_url: 'http://insecure.example' })).statusCode).toBe(400);
+    await call('PATCH', A, 'tyler', { video_url: 'https://youtu.be/abc123', video_label: 'Watch how Card Clash plays' });
+    await addPeople('a@example.test');
+    await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 1 });
+    const [mail] = outbox('season_invite');
+    expect(mail.text).toContain('Watch how Card Clash plays: https://youtu.be/abc123');
+    expect(mail.html).toContain('href="https://youtu.be/abc123"');
+    expect(mail.html!.indexOf('youtu.be')).toBeLessThan(mail.html!.indexOf('Pick my sessions</a>'));
 
-    const yes = await call('POST', `${S}/interest`, null, { token: linkIn(a, '/im-in') });
-    expect(yes.json()).toMatchObject({ season: 'Card Clash playtest', already: false, signin_sent: false });
-    expect((await call('POST', `${S}/interest`, null, { token: linkIn(a, '/im-in') })).json().already).toBe(true);
+    const res = await call('POST', `${S}/redeem`, null, { token: linkIn(mail, '/signin') });
+    const page = (await call('GET', `${S}/me`, res.json().session)).json();
+    expect(page).toMatchObject({ video_url: 'https://youtu.be/abc123', require_welcome: false });
+    expect((await call('GET', A, 'tyler')).json().stats).toMatchObject({ interested: 1, signed_in: 1, invite_due: 0 });
+  });
+
+  it("old I'm in links still record a yes", async () => {
+    await addPeople('a@example.test');
+    const service = playtestService(db, { site: 'https://gametronyx.com', api: 'https://scores.gametronyx.com' }, now);
+    expect(service.due(service.season('card-clash'), 'invite')).toHaveLength(1);
     expect((await call('POST', `${S}/interest`, null, { token: 'not-a-real-token' })).statusCode).toBe(400);
-
-    expect((await call('POST', `${A}/send`, 'tyler', { kind: 'signin', expected: 1 })).json().queued).toBe(1);
-    const late = await call('POST', `${S}/interest`, null, { token: linkIn(b, '/im-in') });
-    expect(late.json().signin_sent).toBe(true);
-    const signins = outbox('season_signin');
-    expect(signins.map((r) => [r.to_email, r.bulk])).toEqual([
-      ['a@example.test', 1],
-      ['b@example.test', 0],
-    ]);
-    expect(signins[0].text).toContain('https://gametronyx.com/signin#t=');
   });
 
   it('unsubscribe (page or one-click) takes people off every later email', async () => {
@@ -180,7 +182,7 @@ describe('sign-in links', () => {
     const token = linkIn(outbox('signin_link')[0], '/signin');
     expect((await call('POST', `${S}/redeem`, null, { token })).statusCode).toBe(200);
     const me = (await call('GET', `${S}/me`, session)).json();
-    expect(me).toMatchObject({ slug: 'card-clash', require_welcome: true, has_welcome: false, me: { email: 'a@example.test' } });
+    expect(me).toMatchObject({ slug: 'card-clash', require_welcome: false, me: { email: 'a@example.test' } });
     expect((await call('GET', A, 'tyler')).json().stats.signed_in).toBe(1);
 
     clock += 25 * 3_600_000;
@@ -199,8 +201,18 @@ describe('sign-in links', () => {
 });
 
 describe('booking', () => {
-  it('needs the welcome first, shows the Discord invite after it, and moves the welcome on a re-pick', async () => {
+  it('books play sessions straight away when no welcome is required, and shows the Discord invite', async () => {
     await call('PATCH', A, 'tyler', { discord_invite: 'https://discord.gg/cardclash' });
+    const play = await slot('session', 72);
+    const session = await signIn('a@example.test');
+    expect((await call('GET', `${S}/me`, session)).json().discord_invite_url).toBe('https://discord.gg/cardclash');
+    const booked = (await call('POST', `${S}/slots/${play}/book`, session)).json();
+    expect(booked.message).toBe("You're booked. We've emailed you the details.");
+    expect(outbox('season_notice')[0].subject).toBe("You're booked: Card Clash playtest session");
+  });
+
+  it('(if switched back on) needs the welcome first, shows the Discord invite after it, and moves the welcome on a re-pick', async () => {
+    await call('PATCH', A, 'tyler', { discord_invite: 'https://discord.gg/cardclash', require_welcome: true });
     const w1 = await slot('welcome', 24);
     const w2 = await slot('welcome', 48);
     const play = await slot('session', 72);

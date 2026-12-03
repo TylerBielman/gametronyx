@@ -25,6 +25,9 @@ export interface SeasonPage {
   has_welcome: boolean;
   /** Shown once the welcome is booked. */
   discord_invite_url: string | null;
+  /** The explainer video (an unlisted YouTube link), if Tyler set one. */
+  video_url: string | null;
+  video_label: string;
   me: { name: string | null; email: string; platforms: Platform[]; discord_name: string | null };
   welcome_slots: SeasonSlot[];
   sessions: SeasonSlot[];
@@ -113,6 +116,8 @@ export interface AdminSeason extends SeasonCopy {
   status: 'active' | 'closed';
   require_welcome: boolean;
   discord_invite: string | null;
+  video_url: string | null;
+  video_label: string;
   bulk_daily_limit: number;
   signin_launched_at: string | null;
   stats: {
@@ -123,6 +128,7 @@ export interface AdminSeason extends SeasonCopy {
     signin_due: number;
     signed_in: number;
     unsubscribed: number;
+    with_session: number;
     with_welcome: number;
   };
   email: { pending: number; failed: number; disabled: number; bulk_sent_last_day: number };

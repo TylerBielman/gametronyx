@@ -171,6 +171,28 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
       now,
     );
   },
+  // 3: Card Clash's one email (Tyler, 2026-12-03, U33): an explainer video link plus the Pick sessions sign-in
+  // button, and no Discord welcome. Wording Tyler already edited is left alone.
+  (db) => {
+    db.exec(`
+      ALTER TABLE pt_seasons ADD COLUMN video_url TEXT;
+      ALTER TABLE pt_seasons ADD COLUMN video_label TEXT NOT NULL DEFAULT 'Watch the video';
+    `);
+    db.prepare(`UPDATE pt_seasons SET require_welcome = 0 WHERE slug = 'card-clash'`).run();
+    const old = db.prepare(`SELECT invite_body, invite_button FROM pt_seasons WHERE slug = 'card-clash'`).get() as
+      | { invite_body: string; invite_button: string }
+      | undefined;
+    if (old && old.invite_body.startsWith('Tyler is running a two-week playtest of Card Clash') && old.invite_body.includes("Tap the button. That's all for now")) {
+      db.prepare(`UPDATE pt_seasons SET invite_body = ? WHERE slug = 'card-clash'`).run(
+        'Tyler is running a two-week playtest of Card Clash, a new card game you can play on your phone or PC, ' +
+          'from December 19 to January 2.\n\nWatch the short video to see how it plays. Then tap the button to pick ' +
+          "the sessions that suit you. There's no password to make.",
+      );
+    }
+    if (old && old.invite_button === "I'm in") {
+      db.prepare(`UPDATE pt_seasons SET invite_button = 'Pick my sessions' WHERE slug = 'card-clash'`).run();
+    }
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

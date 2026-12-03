@@ -270,12 +270,12 @@ A season started this way is undone by the next deploy unless `server/seasons.js
 
 What players see and how it works is in DESIGN §17. It runs on Gametronyx's own server and went live by itself when the PR merged: no SSH, no deploy step, no key to paste (it reuses the Resend key the accounts server already has). Steps for you, all in **Admin → Card Clash**:
 
-1. **Season page**: paste the permanent Discord invite (Discord server → Invite People → Edit invite link → Expire after: Never), check the dates and pitch, and write the intro (how players get the build). **Save season page**.
-2. **Welcome times and sessions**: add each 15-minute **Discord welcome** time, then the **play sessions**.
-3. **Add people**: paste the list.
-4. **Invite email**: check the wording, **Preview**, **Send test** to yourself, tap the button in your inbox, then **Send to N people**.
-5. When you're ready for people to pick sessions, the **Sign-in email**: test it, then **Send**. People who say yes later get it automatically.
-6. Watch the counts at the top, the People list (platforms, Discord names, who booked a welcome) and **Who** on each time.
+1. Upload the explainer video to YouTube as **Unlisted** and copy its link.
+2. **Season page**: paste the video link, the permanent Discord invite (Discord server → Invite People → Edit invite link → Expire after: Never), check the dates and pitch, and write the intro (how players get the build). **Save season page**.
+3. **Sessions**: add each play session.
+4. **Add people**: paste the list.
+5. **Playtest email**: check the wording, **Preview**, **Send test** to yourself, tap both links in your inbox, then **Send to N people**.
+6. Watch the counts at the top, the People list (platforms, Discord names, sessions booked) and **Who** on each session.
 7. After Jan 2: untick **Season open**.
 
 If a red note at the top says email isn't switched on, the accounts server's `.env.production` has no `RESEND_API_KEY_GTX`; tell Claude.
