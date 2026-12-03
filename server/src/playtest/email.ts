@@ -52,8 +52,22 @@ const paragraphs = (body: string) =>
 
 const SIGNATURE = '\n\n— Gametronyx\nhttps://gametronyx.com';
 
-/** A plain, phone-friendly HTML email: heading, paragraphs and ONE button. `footer` is trusted HTML. */
-export function buttonHtml(heading: string, greeting: string, body: string, button: string, url: string, footer: string[]): string {
+export interface SecondaryLink {
+  label: string;
+  url: string;
+}
+
+/** A plain, phone-friendly HTML email: heading, paragraphs, an optional secondary link (the video) and ONE main
+ *  button. `footer` is trusted HTML. */
+export function buttonHtml(
+  heading: string,
+  greeting: string,
+  body: string,
+  button: string,
+  url: string,
+  footer: string[],
+  secondary: SecondaryLink | null = null,
+): string {
   const paras = [greeting, ...paragraphs(body)]
     .filter(Boolean)
     .map((p) => `<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#262521">${escape(p).replace(/\n/g, '<br>')}</p>`)
@@ -68,6 +82,10 @@ export function buttonHtml(heading: string, greeting: string, body: string, butt
     '<p style="margin:0 0 18px;font-size:12px;letter-spacing:2px;color:#57524a">GAMETRONYX</p>' +
     `<h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#262521">${escape(heading)}</h1>` +
     paras +
+    (secondary
+      ? '<p style="margin:0 0 20px;font-size:17px;line-height:1.5">' +
+        `<a href="${escape(secondary.url)}" style="color:#bf3a1b;font-weight:bold;text-decoration:underline">&#9654; ${escape(secondary.label)}</a></p>`
+      : '') +
     '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr>' +
     '<td align="center" bgcolor="#bf3a1b" style="border-radius:8px">' +
     `<a href="${escape(url)}" style="display:inline-block;padding:16px 32px;font-family:Arial,Helvetica,sans-serif;font-size:18px;` +
@@ -88,6 +106,8 @@ export interface GroupMailInput {
   body: string;
   button: string;
   url: string;
+  /** The explainer video, shown above the button. */
+  secondary?: SecondaryLink | null;
   /** The unsubscribe page and the one-click POST address; absent on a test send. */
   unsubscribe?: { page: string; post: string } | null;
 }
@@ -96,7 +116,9 @@ export interface GroupMailInput {
 export function groupMail(m: GroupMailInput): Mail {
   const why = `You're getting this because Tyler added you to the ${m.season} list.`;
   const text =
-    `${greeting(m.name)}\n\n${m.body.trim()}\n\n${m.button}: ${m.url}\n\n` +
+    `${greeting(m.name)}\n\n${m.body.trim()}\n\n` +
+    (m.secondary ? `${m.secondary.label}: ${m.secondary.url}\n\n` : '') +
+    `${m.button}: ${m.url}\n\n` +
     (m.unsubscribe ? `${why} Unsubscribe: ${m.unsubscribe.page}` : 'This is a test email.') +
     SIGNATURE;
   const footer = [
@@ -107,7 +129,7 @@ export function groupMail(m: GroupMailInput): Mail {
     to: m.to,
     subject: m.subject,
     text,
-    html: buttonHtml(m.heading, greeting(m.name), m.body, m.button, m.url, footer),
+    html: buttonHtml(m.heading, greeting(m.name), m.body, m.button, m.url, footer, m.secondary ?? null),
     headers: m.unsubscribe
       ? { 'List-Unsubscribe': `<${m.unsubscribe.post}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }
       : null,

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Field, Notice, Panel, Spinner, TextArea } from '../../components/ui';
-import { fromLocalInput, shortDate } from '../../lib/adminApi';
+import { fromLocalInput } from '../../lib/adminApi';
 import { useAuth } from '../../lib/auth';
 import {
   seasonAdmin,
@@ -15,24 +15,18 @@ import {
 import { timeRange, dayLabel } from '../../lib/time';
 import { useAction, useAdmin } from './useAdmin';
 
-// Card Clash playtest season (DESIGN §17), on gametronyx's own server: paste the list, edit the two one-button
-// emails, preview, send a test, then send. Sending is always Tyler's press. Welcome times and sessions live here
-// too, not in Sessions, because playtesters sign in to the season rather than to a Gametronyx account.
+// Card Clash playtest season (DESIGN §17), on gametronyx's own server: paste the list, set the video link, edit
+// the one email (video link + Pick my sessions), preview, send a test, then send. Sending is always Tyler's press.
+// Sessions live here too, not in Sessions, because playtesters sign in to the season, not to a Gametronyx account.
 
 const SLUG = 'card-clash';
 
 const EMAILS: { kind: EmailKind; title: string; what: string; due: (s: AdminSeason) => number }[] = [
   {
     kind: 'invite',
-    title: 'Invite email',
-    what: 'One button. Tapping it puts them on the yes list: no account, no password.',
+    title: 'Playtest email',
+    what: 'The video link (set it under Season page), then one button. The button signs them straight in to pick sessions: no account, no password.',
     due: (s) => s.stats.invite_due,
-  },
-  {
-    kind: 'signin',
-    title: 'Sign-in email',
-    what: 'Goes to everyone who said yes. Its button signs them in and opens the season page to pick sessions and get the Discord invite. Anyone who says yes after you send it gets it automatically.',
-    due: (s) => s.stats.signin_due,
   },
 ];
 
@@ -165,9 +159,6 @@ function EmailEditor({ season, kind, title, what, due, onChanged }: {
         >
           {due === 0 ? 'Nobody is due this email' : `Send to ${people(due)}`}
         </button>
-        {kind === 'signin' && season.signin_launched_at && (
-          <p className="mt-2 text-sm text-fg-3">First sent {shortDate(season.signin_launched_at)}. Late yeses get it automatically.</p>
-        )}
       </div>
     </Panel>
   );
@@ -224,8 +215,9 @@ function SeasonSettings({ season, onChanged }: { season: AdminSeason; onChanged:
   const [pitch, setPitch] = useState(season.pitch);
   const [intro, setIntro] = useState(season.intro);
   const [invite, setInvite] = useState(season.discord_invite ?? '');
+  const [video, setVideo] = useState(season.video_url ?? '');
+  const [videoLabel, setVideoLabel] = useState(season.video_label);
   const [limit, setLimit] = useState(String(season.bulk_daily_limit));
-  const [required, setRequired] = useState(season.require_welcome);
   const [open, setOpen] = useState(season.status === 'active');
   return (
     <Panel className="mb-6">
@@ -238,8 +230,16 @@ function SeasonSettings({ season, onChanged }: { season: AdminSeason; onChanged:
       <Field label="One-line pitch" value={pitch} maxLength={300} onChange={(e) => setPitch(e.target.value)} />
       <TextArea label="Intro (how to get the game, what to expect)" value={intro} rows={5} maxLength={2000} onChange={(e) => setIntro(e.target.value)} />
       <Field
+        label="Explainer video link"
+        hint="An unlisted YouTube link works. It's in the email above the button, and on the season page."
+        placeholder="https://youtu.be/…"
+        value={video}
+        onChange={(e) => setVideo(e.target.value)}
+      />
+      <Field label="Video link text" value={videoLabel} maxLength={60} onChange={(e) => setVideoLabel(e.target.value)} />
+      <Field
         label="Discord invite link"
-        hint="Shown once someone has booked their welcome, and in every reminder."
+        hint="On the season page and in every booking email and reminder."
         placeholder="https://discord.gg/…"
         value={invite}
         onChange={(e) => setInvite(e.target.value)}
@@ -253,10 +253,6 @@ function SeasonSettings({ season, onChanged }: { season: AdminSeason; onChanged:
         value={limit}
         onChange={(e) => setLimit(e.target.value)}
       />
-      <label className="mb-3 flex items-center gap-3 text-sm">
-        <input type="checkbox" className="h-5 w-5 accent-[var(--red)]" checked={required} onChange={(e) => setRequired(e.target.checked)} />
-        Players must book a Discord welcome before other sessions
-      </label>
       <label className="mb-5 flex items-center gap-3 text-sm">
         <input type="checkbox" className="h-5 w-5 accent-[var(--red)]" checked={open} onChange={(e) => setOpen(e.target.checked)} />
         Season open (untick when it's over)
@@ -273,8 +269,9 @@ function SeasonSettings({ season, onChanged }: { season: AdminSeason; onChanged:
               pitch,
               intro,
               discord_invite: invite.trim() || null,
+              video_url: video.trim() || null,
+              video_label: videoLabel.trim(),
               bulk_daily_limit: Number(limit),
-              require_welcome: required,
               status: open ? 'active' : 'closed',
             });
             onChanged();
@@ -310,18 +307,16 @@ function Roster({ slot }: { slot: AdminSlot }) {
 function Times({ version, onChanged }: { version: number; onChanged: () => void }) {
   const { data, error, reload, token } = useAdmin((t) => seasonAdmin.slots(t, SLUG), [version]);
   const { busy, note, run } = useAction();
-  const [kind, setKind] = useState<'welcome' | 'session'>('welcome');
   const [start, setStart] = useState('');
-  const [length, setLength] = useState('15');
+  const [length, setLength] = useState('60');
   const [seats, setSeats] = useState('20');
   const [open, setOpen] = useState<number | null>(null);
 
   return (
     <Panel className="mb-6">
-      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Welcome times and sessions</h2>
+      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Sessions</h2>
       <p className="mb-4 text-sm text-fg-2">
-        Everyone books one 15-minute Discord welcome first, then any play sessions. Booked players get an email with the
-        Discord link 15 minutes before.
+        Players pick as many as suit them. Booked players get an email with the Discord link 15 minutes before.
       </p>
       {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
@@ -332,7 +327,7 @@ function Times({ version, onChanged }: { version: number; onChanged: () => void 
           if (!token) return;
           void run(async () => {
             await seasonAdmin.addSlot(token, SLUG, {
-              kind,
+              kind: 'session',
               starts_at: fromLocalInput(start),
               duration_min: Number(length),
               capacity: Number(seats),
@@ -343,30 +338,14 @@ function Times({ version, onChanged }: { version: number; onChanged: () => void 
           }, 'Added.');
         }}
       >
-        <fieldset className="mb-3 flex flex-wrap gap-2">
-          <legend className="mb-2 block font-display text-xs uppercase tracking-widest text-fg-2">Add a time</legend>
-          {(['welcome', 'session'] as const).map((k) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={kind === k}
-              className={`btn ${kind === k ? 'cash' : 'ghost'}`}
-              onClick={() => {
-                setKind(k);
-                setLength(k === 'welcome' ? '15' : '60');
-              }}
-            >
-              {k === 'welcome' ? 'Discord welcome' : 'Play session'}
-            </button>
-          ))}
-        </fieldset>
+        <p className="mb-3 font-display text-xs uppercase tracking-widest text-fg-2">Add a session</p>
         <Field label="Starts (your local time)" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
         <div className="grid grid-cols-2 gap-3">
           <Field label="Minutes" type="number" min={5} max={480} value={length} onChange={(e) => setLength(e.target.value)} />
           <Field label="Seats" type="number" min={1} max={500} value={seats} onChange={(e) => setSeats(e.target.value)} />
         </div>
         <button type="submit" className="btn gold" disabled={busy || !start}>
-          Add {kind === 'welcome' ? 'welcome time' : 'session'}
+          Add session
         </button>
       </form>
       {data === null ? (
@@ -379,9 +358,6 @@ function Times({ version, onChanged }: { version: number; onChanged: () => void 
             <li key={slot.id} className="px-3 py-2 text-sm">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <span>
-                  <strong className={slot.kind === 'welcome' ? 'text-teal-text' : 'text-fg'}>
-                    {slot.kind === 'welcome' ? 'Welcome' : 'Session'}
-                  </strong>{' '}
                   {dayLabel(slot.starts_at)}, <span className="font-mono">{timeRange(slot.starts_at, slot.ends_at)}</span>
                   <span className="block text-fg-2">
                     {slot.capacity - slot.seats_left} of {slot.capacity} booked
@@ -421,11 +397,10 @@ function Times({ version, onChanged }: { version: number; onChanged: () => void 
 
 function personStatus(m: SeasonPerson): string {
   if (m.unsubscribed_at) return 'unsubscribed';
-  if (m.welcome_at) return `welcome ${shortDate(m.welcome_at)}${m.sessions ? ` · ${m.sessions} session${m.sessions > 1 ? 's' : ''}` : ''}`;
+  if (m.sessions) return `${m.sessions} session${m.sessions > 1 ? 's' : ''} booked`;
   if (m.first_signin_at) return 'signed in';
-  if (m.signin_sent_at) return 'sign-in email sent';
   if (m.interested_at) return 'said yes';
-  if (m.invite_sent_at) return 'invited';
+  if (m.invite_sent_at) return 'emailed';
   return 'not emailed yet';
 }
 
@@ -507,10 +482,9 @@ export default function Season() {
       {season.email.failed > 0 && <Notice tone="error">{people(season.email.failed)} couldn't be emailed after five tries.</Notice>}
       <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
         <Stat n={s.people} label="On the list" />
-        <Stat n={s.invited} label="Invited" />
-        <Stat n={s.interested} label="Said yes" />
+        <Stat n={s.invited} label="Emailed" />
         <Stat n={s.signed_in} label="Signed in" />
-        <Stat n={s.with_welcome} label="Booked welcome" />
+        <Stat n={s.with_session} label="Booked a session" />
         <Stat n={s.unsubscribed} label="Unsubscribed" />
       </div>
       <p className="mb-6 text-sm text-fg-3">

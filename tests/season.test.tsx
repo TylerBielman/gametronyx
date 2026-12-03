@@ -38,6 +38,8 @@ const page = (extra = {}) => ({
   require_welcome: true,
   has_welcome: false,
   discord_invite_url: null,
+  video_url: null,
+  video_label: 'Watch the video',
   me: { name: 'Sam', email: 'sam@example.test', platforms: [], discord_name: null },
   welcome_slots: [slot(1, 'welcome')],
   sessions: [slot(2, 'session')],
@@ -135,7 +137,28 @@ describe('the season page', () => {
     expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
   });
 
-  it('locks play sessions and hides the Discord invite until a welcome is booked', async () => {
+  it('with no welcome: shows the video and the Discord invite, and sessions are open to pick', async () => {
+    saveSession({ season: 'card-clash', token: 'sess' });
+    mockApi([
+      {
+        path: '/playtest/me',
+        body: page({
+          require_welcome: false,
+          welcome_slots: [],
+          discord_invite_url: 'https://discord.gg/cardclash',
+          video_url: 'https://youtu.be/abc123',
+          video_label: 'Watch how Card Clash plays',
+        }),
+      },
+    ]);
+    renderAt('/playtest/card-clash', route);
+    expect(await screen.findByRole('link', { name: /Watch how Card Clash plays/ })).toHaveAttribute('href', 'https://youtu.be/abc123');
+    expect(screen.getByRole('link', { name: /Join the Discord/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Discord welcome/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pick' })).toBeEnabled();
+  });
+
+  it('(if a welcome is switched on) locks play sessions and hides the Discord invite until it is booked', async () => {
     saveSession({ season: 'card-clash', token: 'sess' });
     const booked = page({
       has_welcome: true,

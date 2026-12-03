@@ -306,9 +306,19 @@ export default function PlaytestSeason() {
       <PageHeader kicker={page.dates ? `Playtest season · ${page.dates}` : 'Playtest season'} title={page.game_name}>
         {page.game_pitch}
       </PageHeader>
-      {page.intro && (
+      {(page.intro || page.video_url) && (
         <Panel className="mb-6">
-          <p className="whitespace-pre-line text-fg-2">{page.intro}</p>
+          {page.intro && <p className="whitespace-pre-line text-fg-2">{page.intro}</p>}
+          {page.video_url && (
+            <a
+              href={page.video_url}
+              target="_blank"
+              rel="noreferrer"
+              className={`btn ghost w-full no-underline sm:w-auto ${page.intro ? 'mt-4' : ''}`}
+            >
+              ▶ {page.video_label} ↗
+            </a>
+          )}
         </Panel>
       )}
       {done && <Notice tone="success">{done}</Notice>}
@@ -341,7 +351,7 @@ export default function PlaytestSeason() {
           {page.discord_invite_url && (
             <Panel className="mb-6">
               <StepHead n={++step} title="Join the Discord" />
-              <p className="mb-4 text-sm text-fg-2">The welcome and every session happen there. Join now so you're ready.</p>
+              <p className="mb-4 text-sm text-fg-2">{page.require_welcome ? 'The welcome and every session happen there.' : 'Every session happens there.'} Join now so you're ready.</p>
               <a href={page.discord_invite_url} target="_blank" rel="noreferrer" className="btn primary w-full no-underline sm:w-auto">
                 Join the Discord ↗
               </a>

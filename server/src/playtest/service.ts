@@ -34,6 +34,8 @@ export interface SeasonRow {
   signin_body: string;
   signin_button: string;
   signin_launched_at: string | null;
+  video_url: string | null;
+  video_label: string;
   created_at: string;
 }
 
@@ -147,7 +149,6 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
 
   const personById = (id: number) => db.prepare('SELECT * FROM pt_people WHERE id = ?').get(id) as PersonRow | undefined;
 
-  const interestUrl = (p: PersonRow) => `${urls.site}/im-in#t=${mint('interest', p.id, TTL.interest)}`;
   const signinUrl = (p: PersonRow, ttl: number) => `${urls.site}/signin#t=${mint('signin', p.id, ttl)}`;
   function unsubscribeLinks(p: PersonRow) {
     const token = mint('unsubscribe', p.id, TTL.unsubscribe);
@@ -160,9 +161,17 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       : { subject: s.signin_subject, heading: s.signin_heading, body: s.signin_body, button: s.signin_button };
   }
 
+  const video = (s: SeasonRow) => (s.video_url ? { label: s.video_label, url: s.video_url } : null);
+
+  /** Both season emails now open the season page signed in (U33): the invite's button is "Pick my sessions",
+   *  with the explainer video linked above it. */
   function seasonMail(s: SeasonRow, kind: EmailKind, p: PersonRow): Mail {
-    const url = kind === 'invite' ? interestUrl(p) : signinUrl(p, TTL.groupSignin);
-    return groupMail({ to: p.email, name: p.name, season: s.name, ...copyFor(s, kind), url, unsubscribe: unsubscribeLinks(p) });
+    const url = signinUrl(p, TTL.groupSignin);
+    return groupMail({
+      to: p.email, name: p.name, season: s.name, ...copyFor(s, kind), url,
+      secondary: kind === 'invite' ? video(s) : null,
+      unsubscribe: unsubscribeLinks(p),
+    });
   }
 
   function queueSeasonMail(s: SeasonRow, kind: EmailKind, p: PersonRow, bulk: boolean) {
@@ -337,6 +346,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       has_welcome: !!welcome,
       // The invite is shown once the welcome is booked, so everyone arrives knowing when to show up.
       discord_invite_url: !s.require_welcome || welcome ? s.discord_invite : null,
+      video_url: s.video_url,
+      video_label: s.video_label,
       me: { name: p.name, email: p.email, platforms: splitPlatforms(p.platforms), discord_name: p.discord_name },
       welcome_slots: s.status === 'active' ? upcomingSlots(s.slug, 'welcome').map((slot) => slotOut(s, slot, p.id)) : [],
       sessions: s.status === 'active' ? upcomingSlots(s.slug, 'session').map((slot) => slotOut(s, slot, p.id)) : [],
@@ -497,6 +508,10 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           signin_due: due(s, 'signin').length,
           signed_in: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND first_signin_at IS NOT NULL'),
           unsubscribed: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND unsubscribed_at IS NOT NULL'),
+          with_session: q(
+            `SELECT COUNT(DISTINCT g.person_id) AS n FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
+             WHERE s.season = ? AND s.kind = 'session' AND s.status != 'cancelled' AND g.status IN ('confirmed', 'waitlisted')`,
+          ),
           with_welcome: q(
             `SELECT COUNT(DISTINCT g.person_id) AS n FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
              WHERE s.season = ? AND s.kind = 'welcome' AND s.status != 'cancelled' AND g.status IN ('confirmed', 'waitlisted')`,
@@ -534,6 +549,19 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           throw new PlaytestError(400, 'The Discord invite should look like https://discord.gg/abc123.');
         sets.push('discord_invite = ?');
         values.push(url || null);
+      }
+      if (body.video_url !== undefined) {
+        const url = String(body.video_url ?? '').trim();
+        if (url && (!/^https:\/\/\S+$/.test(url) || url.length > 300))
+          throw new PlaytestError(400, 'The video link should start with https:// (an unlisted YouTube link works).');
+        sets.push('video_url = ?');
+        values.push(url || null);
+      }
+      if (body.video_label !== undefined) {
+        const label = String(body.video_label ?? '').trim();
+        if (!label || label.length > 60) throw new PlaytestError(400, 'The video link text is 1 to 60 characters.');
+        sets.push('video_label = ?');
+        values.push(label);
       }
       if (body.require_welcome !== undefined) {
         sets.push('require_welcome = ?');
@@ -624,14 +652,17 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     preview(slug: string, kind: EmailKind) {
       const s = season(slug);
       const sample = { to: 'you@example.com', name: 'Sam', season: s.name, ...copyFor(s, kind), url: urls.site };
-      const mail = groupMail({ ...sample, unsubscribe: { page: `${urls.site}/unsubscribe`, post: urls.api } });
+      const mail = groupMail({ ...sample, secondary: kind === 'invite' ? video(s) : null, unsubscribe: { page: `${urls.site}/unsubscribe`, post: urls.api } });
       return { subject: mail.subject, html: mail.html ?? '', text: mail.text };
     },
 
-    /** A test copy to the admin. Its button works: it goes through Tyler's own entry on the list. */
+    /** A test copy to the admin. Its button opens the season page (signed out, it offers a sign-in link). */
     sendTest(slug: string, kind: EmailKind, to: string) {
       const s = season(slug);
-      const mail = groupMail({ to, name: null, season: s.name, ...copyFor(s, kind), url: `${urls.site}/playtest/${s.slug}` });
+      const mail = groupMail({
+        to, name: null, season: s.name, ...copyFor(s, kind), url: `${urls.site}/playtest/${s.slug}`,
+        secondary: kind === 'invite' ? video(s) : null,
+      });
       enqueue(db, { ...mail, subject: `[Test] ${mail.subject}` }, `season_${kind}_test`, iso());
       return { ok: true, to };
     },
