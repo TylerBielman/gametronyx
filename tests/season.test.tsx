@@ -1,31 +1,29 @@
-// Card Clash playtest season (DESIGN §17): the one-button email pages,
-// passwordless sign-in, and the season page's required Discord welcome.
+// Card Clash playtest season (DESIGN §17): the one-button email pages, the emailed sign-in link and the
+// season page's required Discord welcome. All of it talks to gametronyx's own server (/api/playtest).
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import RequireAuth from '../src/components/RequireAuth';
 import ImIn from '../src/pages/ImIn';
-import Login from '../src/pages/Login';
-import PlaytestGroup from '../src/pages/PlaytestGroup';
+import PlaytestSeason from '../src/pages/PlaytestSeason';
 import SignIn from '../src/pages/SignIn';
 import Unsubscribe from '../src/pages/Unsubscribe';
-import { TOKEN_KEY } from '../src/lib/storage';
-import { mockApi, PLAYER, renderAt } from './helpers';
+import { loadSession, saveSession } from '../src/lib/playtestApi';
+import { mockApi, renderAt } from './helpers';
 
 const iso = (h: number) => new Date(Date.UTC(2030, 11, 20, h)).toISOString();
-const slot = (id: number, kind: 'session' | 'onboarding', extra = {}) => ({
+const slot = (id: number, kind: 'session' | 'welcome', extra = {}) => ({
   id,
   game_slug: 'card-clash',
   game_name: 'Card Clash',
+  kind,
   starts_at: iso(10 + id),
   ends_at: iso(11 + id),
-  duration_min: kind === 'onboarding' ? 15 : 60,
+  duration_min: kind === 'welcome' ? 15 : 60,
   capacity: 20,
   seats_left: 5,
   waitlist_count: 0,
   status: 'open',
-  kind,
   my_signup: null,
   ...extra,
 });
@@ -34,22 +32,19 @@ const page = (extra = {}) => ({
   name: 'Card Clash playtest',
   dates: 'Dec 19 to Jan 2',
   intro: 'Tyler hands out the build in the welcome.',
-  game_slug: 'card-clash',
   game_name: 'Card Clash',
   game_pitch: 'A card game for phone and PC.',
-  game_description: '',
-  art_url: null,
-  require_onboarding: true,
-  has_onboarding: false,
+  status: 'active',
+  require_welcome: true,
+  has_welcome: false,
   discord_invite_url: null,
-  platforms: [],
-  discord_name: null,
-  onboarding_slots: [slot(1, 'onboarding')],
+  me: { name: 'Sam', email: 'sam@example.test', platforms: [], discord_name: null },
+  welcome_slots: [slot(1, 'welcome')],
   sessions: [slot(2, 'session')],
   ...extra,
 });
 const bodyOf = (fetch: ReturnType<typeof mockApi>, path: string) => {
-  const call = fetch.mock.calls.find(([url]) => String(url).endsWith(path))!;
+  const call = fetch.mock.calls.find(([url, init]) => String(url).endsWith(path) && (init as RequestInit | undefined)?.body)!;
   return JSON.parse(String((call[1] as RequestInit).body));
 };
 
@@ -60,25 +55,26 @@ afterEach(() => {
 });
 
 describe("the invite email's I'm in button", () => {
-  it('saves interest from the link with no account', async () => {
+  it('saves interest from the link with no account, on the Gametronyx server', async () => {
     window.location.hash = '#t=abc';
     const fetch = mockApi([
       {
         method: 'POST',
-        path: '/groups/interest',
-        body: { group: 'Card Clash playtest', game: 'Card Clash', dates: 'Dec 19 to Jan 2', test: false, already: false, signin_sent: false },
+        path: '/playtest/interest',
+        body: { season: 'Card Clash playtest', game: 'Card Clash', dates: 'Dec 19 to Jan 2', already: false, signin_sent: false, signin_launched: false },
       },
     ]);
     renderAt('/im-in#t=abc', <Route path="/im-in" element={<ImIn />} />);
     expect(await screen.findByRole('heading', { name: "You're in!" })).toBeInTheDocument();
     expect(screen.getByText(/Watch your email/)).toBeInTheDocument();
-    expect(bodyOf(fetch, '/groups/interest')).toEqual({ token: 'abc' });
-    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/groups/interest'))).toHaveLength(1);
+    expect(String(fetch.mock.calls[0][0])).toBe('https://scores.gametronyx.com/api/playtest/interest');
+    expect(bodyOf(fetch, '/playtest/interest')).toEqual({ token: 'abc' });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('explains an expired link', async () => {
     window.location.hash = '#t=old';
-    mockApi([{ method: 'POST', path: '/groups/interest', status: 400, body: { detail: "That link isn't valid any more." } }]);
+    mockApi([{ method: 'POST', path: '/playtest/interest', status: 400, body: { detail: "That link isn't valid any more." } }]);
     renderAt('/im-in#t=old', <Route path="/im-in" element={<ImIn />} />);
     expect(await screen.findByText("That link isn't valid any more.")).toBeInTheDocument();
   });
@@ -87,23 +83,20 @@ describe("the invite email's I'm in button", () => {
 describe('unsubscribe', () => {
   it('waits for a tap, so link scanners cannot unsubscribe anyone', async () => {
     window.location.hash = '#t=u1';
-    const fetch = mockApi([{ method: 'POST', path: '/groups/unsubscribe', body: { ok: true, group: 'Card Clash playtest' } }]);
+    const fetch = mockApi([{ method: 'POST', path: '/playtest/unsubscribe', body: { ok: true, season: 'Card Clash playtest' } }]);
     renderAt('/unsubscribe#t=u1', <Route path="/unsubscribe" element={<Unsubscribe />} />);
     const button = await screen.findByRole('button', { name: 'Unsubscribe me' });
     expect(fetch).not.toHaveBeenCalled();
     await userEvent.click(button);
     expect(await screen.findByText(/won't get any more Card Clash playtest emails/)).toBeInTheDocument();
-    expect(bodyOf(fetch, '/groups/unsubscribe')).toEqual({ token: 'u1' });
+    expect(bodyOf(fetch, '/playtest/unsubscribe')).toEqual({ token: 'u1' });
   });
 });
 
 describe('email sign-in', () => {
-  it('signs in from the link and lands on the season page', async () => {
+  it('signs in from the link, keeps the season session, and lands on the season page', async () => {
     window.location.hash = '#t=s1';
-    const fetch = mockApi([
-      { method: 'POST', path: '/auth/email-link/redeem', body: { access_token: 'newtok', next: '/playtest/card-clash', created: true } },
-      { path: '/auth/me', body: PLAYER },
-    ]);
+    const fetch = mockApi([{ method: 'POST', path: '/playtest/redeem', body: { session: 'sess', season: 'card-clash' } }]);
     renderAt(
       '/signin#t=s1',
       <>
@@ -113,56 +106,45 @@ describe('email sign-in', () => {
     );
     expect(await screen.findByText('season page')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/playtest/card-clash');
-    expect(localStorage.getItem(TOKEN_KEY)).toBe('newtok');
-    expect(bodyOf(fetch, '/auth/email-link/redeem').token).toBe('s1');
+    expect(loadSession()).toEqual({ season: 'card-clash', token: 'sess' });
+    expect(bodyOf(fetch, '/playtest/redeem').token).toBe('s1');
   });
 
   it('offers a fresh link when one has expired', async () => {
     window.location.hash = '#t=old';
     const fetch = mockApi([
-      { method: 'POST', path: '/auth/email-link/redeem', status: 400, body: { detail: 'That sign-in link has expired.' } },
-      { method: 'POST', path: '/auth/email-link', status: 202, body: { ok: true } },
+      { method: 'POST', path: '/playtest/redeem', status: 400, body: { detail: 'That sign-in link has expired.' } },
+      { method: 'POST', path: '/playtest/seasons/card-clash/link', status: 202, body: { ok: true } },
     ]);
     renderAt('/signin#t=old', <Route path="/signin" element={<SignIn />} />);
     expect(await screen.findByText('That sign-in link has expired.')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Your email'), 'sam@example.test');
     await userEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
     expect(await screen.findByText(/a sign-in link is on its way/)).toBeInTheDocument();
-    expect(bodyOf(fetch, '/auth/email-link')).toEqual({ email: 'sam@example.test', next: null });
-  });
-
-  it('the log-in page offers a sign-in link that returns to where you were going', async () => {
-    const fetch = mockApi([{ method: 'POST', path: '/auth/email-link', status: 202, body: { ok: true } }]);
-    renderAt('/login?next=%2Fplaytest%2Fcard-clash', <Route path="/login" element={<Login />} />);
-    await userEvent.type(screen.getByLabelText('Your email'), 'sam@example.test');
-    await userEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
-    await screen.findByText(/a sign-in link is on its way/);
-    expect(bodyOf(fetch, '/auth/email-link')).toEqual({ email: 'sam@example.test', next: '/playtest/card-clash' });
+    expect(bodyOf(fetch, '/playtest/seasons/card-clash/link')).toEqual({ email: 'sam@example.test' });
   });
 });
 
 describe('the season page', () => {
-  const route = (
-    <Route
-      path="/playtest/:slug"
-      element={
-        <RequireAuth>
-          <PlaytestGroup />
-        </RequireAuth>
-      }
-    />
-  );
-  beforeEach(() => localStorage.setItem(TOKEN_KEY, 'tok'));
+  const route = <Route path="/playtest/:slug" element={<PlaytestSeason />} />;
+
+  it('asks for a sign-in link when signed out, with no account or password', async () => {
+    mockApi([]);
+    renderAt('/playtest/card-clash', route);
+    expect(await screen.findByRole('button', { name: 'Email me a sign-in link' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+  });
 
   it('locks play sessions and hides the Discord invite until a welcome is booked', async () => {
+    saveSession({ season: 'card-clash', token: 'sess' });
+    const booked = page({
+      has_welcome: true,
+      discord_invite_url: 'https://discord.gg/cardclash',
+      welcome_slots: [slot(1, 'welcome', { my_signup: { id: 9, status: 'confirmed', position: null, remind_4h: false } })],
+    });
     const fetch = mockApi([
-      { path: '/auth/me', body: PLAYER },
-      { path: '/groups/card-clash', body: page() },
-      {
-        method: 'POST',
-        path: '/playtests/slots/1/signup',
-        body: { signup: { id: 9, status: 'confirmed', position: null, remind_4h: false }, slot: slot(1, 'onboarding'), join: null },
-      },
+      { path: '/playtest/me', body: page() },
+      { method: 'POST', path: '/playtest/slots/1/book', body: { slot: slot(1, 'welcome'), message: 'Your welcome is booked. Now pick your play sessions.', page: booked } },
     ]);
     renderAt('/playtest/card-clash', route);
     expect(await screen.findByRole('heading', { name: 'Card Clash' })).toBeInTheDocument();
@@ -176,37 +158,29 @@ describe('the season page', () => {
     expect(within(dialog).getByText('Card Clash: 15-min Discord welcome')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
     expect(await screen.findByText(/Your welcome is booked/)).toBeInTheDocument();
-    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/groups/card-clash')).length).toBeGreaterThan(1);
-  });
-
-  it('shows the Discord invite and opens sessions once the welcome is booked', async () => {
-    mockApi([
-      { path: '/auth/me', body: PLAYER },
-      {
-        path: '/groups/card-clash',
-        body: page({
-          has_onboarding: true,
-          discord_invite_url: 'https://discord.gg/cardclash',
-          onboarding_slots: [slot(1, 'onboarding', { my_signup: { id: 9, status: 'confirmed', position: null, remind_4h: false } })],
-        }),
-      },
-    ]);
-    renderAt('/playtest/card-clash', route);
-    const invite = await screen.findByRole('link', { name: /Join the Discord/ });
-    expect(invite).toHaveAttribute('href', 'https://discord.gg/cardclash');
-    expect(screen.getByText('Booked ✓')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Join the Discord/ })).toHaveAttribute('href', 'https://discord.gg/cardclash');
     expect(screen.getByRole('button', { name: 'Pick' })).toBeEnabled();
+    const call = fetch.mock.calls.find(([url]) => String(url).endsWith('/slots/1/book'))!;
+    expect((call[1] as RequestInit).headers).toMatchObject({ Authorization: 'Bearer sess' });
   });
 
   it('saves platforms with one tap', async () => {
+    saveSession({ season: 'card-clash', token: 'sess' });
     const fetch = mockApi([
-      { path: '/auth/me', body: PLAYER },
-      { path: '/groups/card-clash', body: page() },
-      { method: 'PUT', path: '/groups/card-clash/me', body: page({ platforms: ['pc'] }) },
+      { path: '/playtest/me', body: page() },
+      { method: 'PUT', path: '/playtest/me', body: page({ me: { ...page().me, platforms: ['pc'] } }) },
     ]);
     renderAt('/playtest/card-clash', route);
     await userEvent.click(await screen.findByRole('button', { name: 'PC' }));
-    await waitFor(() => expect(bodyOf(fetch, '/groups/card-clash/me')).toEqual({ platforms: ['pc'] }));
+    await waitFor(() => expect(bodyOf(fetch, '/playtest/me')).toEqual({ platforms: ['pc'] }));
     expect(await screen.findByRole('button', { name: '✓ PC' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('an ended session goes back to the sign-in form', async () => {
+    saveSession({ season: 'card-clash', token: 'old' });
+    mockApi([{ path: '/playtest/me', status: 401, body: { detail: 'Your sign-in has ended.' } }]);
+    renderAt('/playtest/card-clash', route);
+    expect(await screen.findByText('Your sign-in ended. Get a fresh link below.')).toBeInTheDocument();
+    expect(loadSession()).toBeNull();
   });
 });

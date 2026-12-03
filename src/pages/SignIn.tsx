@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import EmailLinkForm from '../components/EmailLinkForm';
-import { safeNext } from '../components/RequireAuth';
 import { Notice, PageHeader, Panel, Spinner } from '../components/ui';
-import { api, ApiError, browserTimezone } from '../lib/api';
-import { useAuth } from '../lib/auth';
+import { ApiError, browserTimezone } from '../lib/api';
+import { playtestApi, saveSession } from '../lib/playtestApi';
 import { useHashParam } from '../lib/useHashParam';
 
-/** /signin#t=… — an emailed sign-in link. No password: the link is the key
- *  (DESIGN §17). Creates the account on first use for playtest-list members. */
-export default function SignIn() {
-  const { acceptToken } = useAuth();
+/** /signin#t=… — a playtest season's emailed sign-in link. No password and no account: the link is the key
+ *  (DESIGN §17). It lands on the season page. */
+export default function SignIn({ fallbackSeason = 'card-clash' }: { fallbackSeason?: string }) {
   const navigate = useNavigate();
   const linkToken = useHashParam('t');
   const [error, setError] = useState<string | null>(linkToken ? null : 'This sign-in link is missing its code.');
@@ -19,14 +17,14 @@ export default function SignIn() {
   useEffect(() => {
     if (!linkToken || attempted.current === linkToken) return;
     attempted.current = linkToken; // StrictMode runs effects twice in dev
-    api
-      .redeemEmailLink(linkToken, browserTimezone())
-      .then(async (r) => {
-        await acceptToken(r.access_token);
-        navigate(safeNext(r.next), { replace: true });
+    playtestApi
+      .redeem(linkToken, browserTimezone())
+      .then((r) => {
+        saveSession({ season: r.season, token: r.session });
+        navigate(`/playtest/${r.season}`, { replace: true });
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.'));
-  }, [linkToken, acceptToken, navigate]);
+  }, [linkToken, navigate]);
 
   if (!error) return <Spinner label="Signing you in" />;
 
@@ -36,7 +34,7 @@ export default function SignIn() {
       <Panel>
         <Notice tone="error">{error}</Notice>
         <p className="mb-4 text-fg-2">Get a fresh one. Use the address the playtest email went to.</p>
-        <EmailLinkForm />
+        <EmailLinkForm season={fallbackSeason} />
       </Panel>
     </div>
   );

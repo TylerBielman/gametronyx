@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Notice, PageHeader, Panel } from '../components/ui';
-import { api, ApiError } from '../lib/api';
+import { ApiError } from '../lib/api';
+import { playtestApi } from '../lib/playtestApi';
 import { useHashParam } from '../lib/useHashParam';
 
-/** /unsubscribe#t=… — from a playtest group email's footer. One tap, so mail
+/** /unsubscribe#t=… — from a playtest season email's footer. One tap, so mail
  *  scanners that open links can't unsubscribe anyone by accident. */
 export default function Unsubscribe() {
   const linkToken = useHashParam('t');
@@ -16,8 +17,8 @@ export default function Unsubscribe() {
     setBusy(true);
     setError(null);
     try {
-      const r = await api.unsubscribe(linkToken);
-      setDone(r.group ?? 'this playtest');
+      const r = await playtestApi.unsubscribe(linkToken);
+      setDone(r.season);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
     } finally {

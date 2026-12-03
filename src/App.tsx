@@ -4,7 +4,7 @@ import RequireAdmin from './components/RequireAdmin';
 import AdminActivity from './pages/admin/Activity';
 import AdminCodes from './pages/admin/Codes';
 import AdminGames from './pages/admin/Games';
-import AdminGroups from './pages/admin/Groups';
+import AdminSeason from './pages/admin/Season';
 import AdminLayout from './pages/admin/AdminLayout';
 import AdminPlayers from './pages/admin/Players';
 import AdminRequests from './pages/admin/Requests';
@@ -19,7 +19,7 @@ import Logout from './pages/Logout';
 import Me from './pages/Me';
 import NotFound from './pages/NotFound';
 import Play from './pages/Play';
-import PlaytestGroup from './pages/PlaytestGroup';
+import PlaytestSeason from './pages/PlaytestSeason';
 import Privacy from './pages/Privacy';
 import RequestInvite from './pages/RequestInvite';
 import { GameSchedule, ScheduleMenu } from './pages/Schedule';
@@ -44,14 +44,7 @@ export default function App() {
         <Route path="/im-in" element={<ImIn />} />
         <Route path="/unsubscribe" element={<Unsubscribe />} />
         <Route path="/signin" element={<SignIn />} />
-        <Route
-          path="/playtest/:slug"
-          element={
-            <RequireAuth>
-              <PlaytestGroup />
-            </RequireAuth>
-          }
-        />
+        <Route path="/playtest/:slug" element={<PlaytestSeason />} />
         <Route
           path="/add-email"
           element={
@@ -107,7 +100,7 @@ export default function App() {
           <Route path="requests" element={<AdminRequests />} />
           <Route path="games" element={<AdminGames />} />
           <Route path="slots" element={<AdminSlots />} />
-          <Route path="groups" element={<AdminGroups />} />
+          <Route path="playtest" element={<AdminSeason />} />
           <Route path="settings" element={<AdminSettings />} />
         </Route>
         <Route path="*" element={<NotFound />} />

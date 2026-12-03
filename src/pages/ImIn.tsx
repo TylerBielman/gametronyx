@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Notice, PageHeader, Panel, Spinner } from '../components/ui';
-import { api, ApiError, type InterestResult } from '../lib/api';
+import { ApiError } from '../lib/api';
+import { playtestApi, type InterestResult } from '../lib/playtestApi';
 import { useHashParam } from '../lib/useHashParam';
 
-/** /im-in#t=… — the invite email's one button. No account, no form (DESIGN §17). */
+/** /im-in#t=… — the invite email's one button. No account, no form (DESIGN §17). The link carries who it's for. */
 export default function ImIn() {
   const linkToken = useHashParam('t');
   const [result, setResult] = useState<InterestResult | null>(null);
@@ -13,7 +14,7 @@ export default function ImIn() {
   useEffect(() => {
     if (!linkToken || attempted.current === linkToken) return;
     attempted.current = linkToken; // StrictMode runs effects twice in dev
-    api
+    playtestApi
       .interest(linkToken)
       .then(setResult)
       .catch((err) => setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.'));
@@ -30,24 +31,11 @@ export default function ImIn() {
     );
   }
 
-  if (result!.test) {
-    return (
-      <div className="mx-auto max-w-lg">
-        <PageHeader kicker="Test email" title="The button works" />
-        <Panel>
-          <p className="text-fg-2">
-            This was a test send, so nothing was saved. A real recipient lands here and is added to the playtest list.
-          </p>
-        </Panel>
-      </div>
-    );
-  }
-
   const r = result!;
   return (
     <div className="mx-auto max-w-lg">
       <PageHeader kicker={r.dates ? `Playtest · ${r.dates}` : 'Playtest'} title={r.already ? "You're already in" : "You're in!"}>
-        {r.game ? `Thanks for joining the ${r.game} playtest.` : 'Thanks for joining the playtest.'}
+        Thanks for joining the {r.game} playtest.
       </PageHeader>
       <Panel>
         {r.signin_sent ? (

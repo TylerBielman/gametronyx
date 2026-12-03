@@ -84,7 +84,6 @@ function SlotForm({ slot, games, defaults, onSaved, onCancel }: {
   const [notes, setNotes] = useState(slot?.notes ?? '');
   const [repeat, setRepeat] = useState(0);
   const [draft, setDraft] = useState(slot?.status === 'draft');
-  const [welcome, setWelcome] = useState(slot?.kind === 'onboarding');
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -101,8 +100,7 @@ function SlotForm({ slot, games, defaults, onSaved, onCancel }: {
     if (slot) {
       run(() => admin.editSlot(token, slot.id, input), 'Saved. Anyone signed up has been emailed about time or channel changes.').then((ok) => ok && onSaved('Saved.'));
     } else {
-      const kind = welcome ? 'onboarding' : 'session';
-      run(() => admin.createSlots(token, { ...input, game_slug: game, repeat_weeks: Number(repeat), kind }), '').then(
+      run(() => admin.createSlots(token, { ...input, game_slug: game, repeat_weeks: Number(repeat) }), '').then(
         (ok) => ok && onSaved(repeat ? `Created ${Number(repeat) + 1} weekly sessions.` : 'Session created.'),
       );
     }
@@ -124,29 +122,6 @@ function SlotForm({ slot, games, defaults, onSaved, onCancel }: {
             ))}
           </select>
         </div>
-      )}
-      {!slot && (
-        <label className="mb-5 flex items-start gap-3 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 h-5 w-5 accent-[var(--red)]"
-            checked={welcome}
-            onChange={(e) => {
-              setWelcome(e.target.checked);
-              if (e.target.checked) {
-                setMinutes(15);
-                setSeats(20);
-              } else {
-                setMinutes(defaults.minutes);
-                setSeats(defaults.seats);
-              }
-            }}
-          />
-          <span>
-            Discord welcome (the short session players pick first; required before other sessions when the game's playtest
-            email group says so)
-          </span>
-        </label>
       )}
       <Field label="Starts (your local time)" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
       <div className="grid grid-cols-2 gap-x-4">
@@ -301,10 +276,7 @@ export default function Slots() {
                 <>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <span>
-                      <strong className="font-display uppercase tracking-wide">
-                        {s.game_name}
-                        {s.kind === 'onboarding' ? ' · welcome' : ''}
-                      </strong>
+                      <strong className="font-display uppercase tracking-wide">{s.game_name}</strong>
                       <span className="block text-sm text-fg-2">
                         {whenLabel(s.starts_at, s.ends_at)} · {lengthLabel(s.duration_min)}
                       </span>

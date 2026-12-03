@@ -65,11 +65,6 @@ export function ScheduleMenu() {
   );
 }
 
-/** "Card Clash" or "Card Clash: 15-min Discord welcome". */
-export function slotTitle(slot: Slot): string {
-  return slot.kind === 'onboarding' ? `${slot.game_name}: ${slot.duration_min}-min Discord welcome` : slot.game_name;
-}
-
 export function SeatLine({ slot }: { slot: Slot }) {
   if (slot.seats_left > 0) {
     return (
@@ -100,7 +95,7 @@ function SlotButton({ slot, onPick }: { slot: Slot; onPick: (s: Slot) => void })
   );
 }
 
-export function ConfirmSheet({ slot, onClose, onDone }: { slot: Slot; onClose: () => void; onDone: (msg: string) => void }) {
+function ConfirmSheet({ slot, onClose, onDone }: { slot: Slot; onClose: () => void; onDone: (msg: string) => void }) {
   const { token, user, setUser } = useAuth();
   // Opt-in (DESIGN §7.1): unchecked the first time, then the player's last choice.
   const [remind, setRemind] = useState(user?.reminder_default ?? false);
@@ -115,9 +110,7 @@ export function ConfirmSheet({ slot, onClose, onDone }: { slot: Slot; onClose: (
       const session = await api.signUp(token, slot.id, remind);
       if (user) setUser({ ...user, reminder_default: remind });
       onDone(
-        session.signup.status === 'confirmed' && slot.kind === 'onboarding'
-          ? "Your welcome is booked. Join the Discord now, then pick your play sessions."
-          : session.signup.status === 'confirmed'
+        session.signup.status === 'confirmed'
           ? `You're in! Check your email for the details${remind ? ' and a reminder 4 hours before' : ''}.`
           : `The session is full, so you're on the waitlist (#${session.signup.position}). We'll email you if a seat opens.`,
       );
@@ -133,7 +126,7 @@ export function ConfirmSheet({ slot, onClose, onDone }: { slot: Slot; onClose: (
       <dl className="mb-5 space-y-1 text-fg-2">
         <div>
           <dt className="sr-only">Game</dt>
-          <dd className="font-display text-lg uppercase text-fg">{slotTitle(slot)}</dd>
+          <dd className="font-display text-lg uppercase text-fg">{slot.game_name}</dd>
         </div>
         <div>
           <dt className="sr-only">When</dt>
@@ -173,7 +166,6 @@ export function GameSchedule() {
   const [picked, setPicked] = useState<Slot | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const game = games.find((g) => g.slug === slug);
-  const hasWelcome = (slots ?? []).some((s) => s.game_slug === slug && s.kind === 'onboarding');
   const mine = useMemo(() => (slots ?? []).filter((s) => s.game_slug === slug), [slots, slug]);
   const days = useMemo(() => {
     const groups = new Map<string, Slot[]>();
@@ -189,12 +181,6 @@ export function GameSchedule() {
       <p className="mb-6 text-sm text-fg-3">
         Times are shown in your time zone. <Link to="/schedule">All games</Link> · <Link to="/me">My sessions</Link>
       </p>
-      {hasWelcome && (
-        <Notice>
-          This playtest starts with a short Discord welcome.{' '}
-          <Link to={`/playtest/${slug}`}>Open the {game?.name ?? 'playtest'} page</Link> to pick it and your sessions.
-        </Notice>
-      )}
       {done && <Notice tone="success">{done}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
       {slots === null ? (
@@ -211,7 +197,6 @@ export function GameSchedule() {
                   <li key={slot.id} className="panel flex flex-wrap items-center justify-between gap-4 p-4">
                     <div>
                       <p className="font-mono text-base text-fg">{timeRange(slot.starts_at, slot.ends_at)}</p>
-                      {slot.kind === 'onboarding' && <p className="text-sm font-semibold text-teal-text">Discord welcome</p>}
                       <p className="text-sm text-fg-2">
                         {lengthLabel(slot.duration_min)} · <SeatLine slot={slot} />
                       </p>

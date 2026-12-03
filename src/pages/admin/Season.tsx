@@ -1,0 +1,529 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Field, Notice, Panel, Spinner, TextArea } from '../../components/ui';
+import { fromLocalInput, shortDate } from '../../lib/adminApi';
+import { useAuth } from '../../lib/auth';
+import {
+  seasonAdmin,
+  type AdminSeason,
+  type AdminSlot,
+  type EmailKind,
+  type RosterEntry,
+  type SeasonCopy,
+  type SeasonPerson,
+} from '../../lib/playtestApi';
+import { timeRange, dayLabel } from '../../lib/time';
+import { useAction, useAdmin } from './useAdmin';
+
+// Card Clash playtest season (DESIGN §17), on gametronyx's own server: paste the list, edit the two one-button
+// emails, preview, send a test, then send. Sending is always Tyler's press. Welcome times and sessions live here
+// too, not in Sessions, because playtesters sign in to the season rather than to a Gametronyx account.
+
+const SLUG = 'card-clash';
+
+const EMAILS: { kind: EmailKind; title: string; what: string; due: (s: AdminSeason) => number }[] = [
+  {
+    kind: 'invite',
+    title: 'Invite email',
+    what: 'One button. Tapping it puts them on the yes list: no account, no password.',
+    due: (s) => s.stats.invite_due,
+  },
+  {
+    kind: 'signin',
+    title: 'Sign-in email',
+    what: 'Goes to everyone who said yes. Its button signs them in and opens the season page to pick sessions and get the Discord invite. Anyone who says yes after you send it gets it automatically.',
+    due: (s) => s.stats.signin_due,
+  },
+];
+
+const people = (n: number) => (n === 1 ? '1 person' : `${n} people`);
+
+function Stat({ n, label }: { n: number; label: string }) {
+  return (
+    <div className="rounded-lg border border-line bg-field px-3 py-2">
+      <p className="font-mono text-xl text-fg">{n}</p>
+      <p className="text-xs uppercase tracking-widest text-fg-3">{label}</p>
+    </div>
+  );
+}
+
+function EmailEditor({ season, kind, title, what, due, onChanged }: {
+  season: AdminSeason;
+  kind: EmailKind;
+  title: string;
+  what: string;
+  due: number;
+  onChanged: () => void;
+}) {
+  const { token, user } = useAuth();
+  const { busy, note, run } = useAction();
+  const key = (f: string) => `${kind}_${f}` as keyof SeasonCopy;
+  const [copy, setCopy] = useState({
+    subject: season[key('subject')],
+    heading: season[key('heading')],
+    body: season[key('body')],
+    button: season[key('button')],
+  });
+  const [testTo, setTestTo] = useState(user?.email ?? '');
+  const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null);
+  const dirty =
+    copy.subject !== season[key('subject')] ||
+    copy.heading !== season[key('heading')] ||
+    copy.body !== season[key('body')] ||
+    copy.button !== season[key('button')];
+
+  async function save() {
+    if (!token) return;
+    await seasonAdmin.update(token, SLUG, {
+      [key('subject')]: copy.subject,
+      [key('heading')]: copy.heading,
+      [key('body')]: copy.body,
+      [key('button')]: copy.button,
+    });
+    onChanged();
+  }
+
+  return (
+    <Panel className="mb-6">
+      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">{title}</h2>
+      <p className="mb-4 text-sm text-fg-2">{what}</p>
+      {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
+      <Field label="Subject" value={copy.subject} maxLength={150} onChange={(e) => setCopy({ ...copy, subject: e.target.value })} />
+      <Field label="Heading" value={copy.heading} maxLength={150} onChange={(e) => setCopy({ ...copy, heading: e.target.value })} />
+      <TextArea
+        label="Message (a blank line starts a new paragraph; “Hi Name,” is added for you)"
+        value={copy.body}
+        rows={6}
+        maxLength={3000}
+        onChange={(e) => setCopy({ ...copy, body: e.target.value })}
+      />
+      <Field label="Button" value={copy.button} maxLength={40} onChange={(e) => setCopy({ ...copy, button: e.target.value })} />
+      <div className="mb-4 flex flex-wrap gap-2">
+        <button type="button" className="btn ghost" disabled={busy || !dirty} onClick={() => run(save, 'Saved.')}>
+          Save wording
+        </button>
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={busy}
+          onClick={() =>
+            token &&
+            run(async () => {
+              if (dirty) await save();
+              setPreview(await seasonAdmin.preview(token, SLUG, kind));
+            })
+          }
+        >
+          Preview
+        </button>
+      </div>
+      {preview && (
+        <div className="mb-4">
+          <p className="mb-2 text-sm text-fg-2">
+            <strong>Subject:</strong> {preview.subject}
+          </p>
+          <iframe
+            title={`${title} preview`}
+            srcDoc={preview.html}
+            sandbox=""
+            className="h-[460px] w-full rounded-lg border border-line bg-white"
+          />
+        </div>
+      )}
+      <form
+        className="mb-4 flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!token) return;
+          void run(async () => {
+            if (dirty) await save();
+            await seasonAdmin.test(token, SLUG, kind, testTo.trim());
+          }, `Test sent to ${testTo.trim()}. It can take a minute.`);
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <Field label="Send a test to" type="email" value={testTo} onChange={(e) => setTestTo(e.target.value)} required />
+        </div>
+        <button type="submit" className="btn gold mb-4" disabled={busy || !testTo.trim()}>
+          Send test
+        </button>
+      </form>
+      <div className="border-t border-line pt-4">
+        <button
+          type="button"
+          className="btn primary w-full sm:w-auto"
+          disabled={busy || due === 0 || season.status !== 'active'}
+          onClick={() => {
+            if (!token) return;
+            if (!window.confirm(`Send the ${title.toLowerCase()} to ${people(due)}? This can't be undone.`)) return;
+            void run(async () => {
+              if (dirty) await save();
+              await seasonAdmin.send(token, SLUG, kind, due);
+              onChanged();
+            }, `Sending to ${people(due)}. Up to ${season.bulk_daily_limit} go out a day, so a big list takes a few days.`);
+          }}
+        >
+          {due === 0 ? 'Nobody is due this email' : `Send to ${people(due)}`}
+        </button>
+        {kind === 'signin' && season.signin_launched_at && (
+          <p className="mt-2 text-sm text-fg-3">First sent {shortDate(season.signin_launched_at)}. Late yeses get it automatically.</p>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function AddPeople({ onChanged }: { onChanged: () => void }) {
+  const { token } = useAuth();
+  const { busy, note, setNote, run } = useAction();
+  const [text, setText] = useState('');
+  const [yes, setYes] = useState(false);
+  return (
+    <Panel className="mb-6">
+      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Add people</h2>
+      <p className="mb-4 text-sm text-fg-2">
+        Paste one person per line: <code>sam@example.com</code>, <code>Sam Lee &lt;sam@example.com&gt;</code>, or two
+        columns copied from a spreadsheet. Duplicates are skipped, and nobody is emailed until you press Send.
+      </p>
+      {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
+      <TextArea label="Email addresses" value={text} rows={6} onChange={(e) => setText(e.target.value)} />
+      <label className="mb-4 flex items-start gap-3 text-sm">
+        <input type="checkbox" className="mt-0.5 h-5 w-5 accent-[var(--red)]" checked={yes} onChange={(e) => setYes(e.target.checked)} />
+        <span>These people already said yes (they skip the invite email and go straight to the sign-in email)</span>
+      </label>
+      <button
+        type="button"
+        className="btn gold"
+        disabled={busy || !text.trim()}
+        onClick={async () => {
+          if (!token) return;
+          let msg = '';
+          const ok = await run(async () => {
+            const r = await seasonAdmin.addPeople(token, SLUG, text, yes);
+            msg = `Added ${r.added}.${r.already ? ` ${r.already} were already on the list.` : ''}${
+              r.invalid.length ? ` Skipped lines with no address: ${r.invalid.join(' · ')}` : ''
+            }`;
+          });
+          if (ok) {
+            setText('');
+            setNote({ tone: 'success', text: msg });
+            onChanged();
+          }
+        }}
+      >
+        Add to list
+      </button>
+    </Panel>
+  );
+}
+
+function SeasonSettings({ season, onChanged }: { season: AdminSeason; onChanged: () => void }) {
+  const { token } = useAuth();
+  const { busy, note, run } = useAction();
+  const [dates, setDates] = useState(season.dates);
+  const [pitch, setPitch] = useState(season.pitch);
+  const [intro, setIntro] = useState(season.intro);
+  const [invite, setInvite] = useState(season.discord_invite ?? '');
+  const [limit, setLimit] = useState(String(season.bulk_daily_limit));
+  const [required, setRequired] = useState(season.require_welcome);
+  const [open, setOpen] = useState(season.status === 'active');
+  return (
+    <Panel className="mb-6">
+      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Season page</h2>
+      <p className="mb-4 text-sm text-fg-2">
+        Where the sign-in button lands: <Link to={`/playtest/${season.slug}`}>gametronyx.com/playtest/{season.slug}</Link>.
+      </p>
+      {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
+      <Field label="Dates" value={dates} maxLength={80} onChange={(e) => setDates(e.target.value)} />
+      <Field label="One-line pitch" value={pitch} maxLength={300} onChange={(e) => setPitch(e.target.value)} />
+      <TextArea label="Intro (how to get the game, what to expect)" value={intro} rows={5} maxLength={2000} onChange={(e) => setIntro(e.target.value)} />
+      <Field
+        label="Discord invite link"
+        hint="Shown once someone has booked their welcome, and in every reminder."
+        placeholder="https://discord.gg/…"
+        value={invite}
+        onChange={(e) => setInvite(e.target.value)}
+      />
+      <Field
+        label="Group emails per day"
+        hint="Resend's free plan sends 100 a day; booking emails and sign-in links go first."
+        type="number"
+        min={1}
+        max={100}
+        value={limit}
+        onChange={(e) => setLimit(e.target.value)}
+      />
+      <label className="mb-3 flex items-center gap-3 text-sm">
+        <input type="checkbox" className="h-5 w-5 accent-[var(--red)]" checked={required} onChange={(e) => setRequired(e.target.checked)} />
+        Players must book a Discord welcome before other sessions
+      </label>
+      <label className="mb-5 flex items-center gap-3 text-sm">
+        <input type="checkbox" className="h-5 w-5 accent-[var(--red)]" checked={open} onChange={(e) => setOpen(e.target.checked)} />
+        Season open (untick when it's over)
+      </label>
+      <button
+        type="button"
+        className="btn ghost"
+        disabled={busy}
+        onClick={() =>
+          token &&
+          run(async () => {
+            await seasonAdmin.update(token, SLUG, {
+              dates,
+              pitch,
+              intro,
+              discord_invite: invite.trim() || null,
+              bulk_daily_limit: Number(limit),
+              require_welcome: required,
+              status: open ? 'active' : 'closed',
+            });
+            onChanged();
+          }, 'Saved.')
+        }
+      >
+        Save season page
+      </button>
+    </Panel>
+  );
+}
+
+function Roster({ slot }: { slot: AdminSlot }) {
+  const { data, error } = useAdmin((t) => seasonAdmin.roster(t, SLUG, slot.id), [slot.id]);
+  if (error) return <Notice tone="error">{error}</Notice>;
+  if (data === null) return <Spinner />;
+  if (data.length === 0) return <p className="mt-2 text-sm text-fg-3">Nobody booked yet.</p>;
+  return (
+    <ul className="mt-2 space-y-1 text-sm">
+      {data.map((r: RosterEntry) => (
+        <li key={r.id} className="break-all">
+          {r.status === 'waitlisted' && <span className="text-fg-3">(waitlist) </span>}
+          <strong>{r.name ?? r.email}</strong>
+          {r.name && <span className="text-fg-3"> · {r.email}</span>}
+          {r.discord_name && <span className="text-fg-2"> · Discord {r.discord_name}</span>}
+          {r.platforms.length > 0 && <span className="text-fg-2"> · {r.platforms.join(', ')}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Times({ version, onChanged }: { version: number; onChanged: () => void }) {
+  const { data, error, reload, token } = useAdmin((t) => seasonAdmin.slots(t, SLUG), [version]);
+  const { busy, note, run } = useAction();
+  const [kind, setKind] = useState<'welcome' | 'session'>('welcome');
+  const [start, setStart] = useState('');
+  const [length, setLength] = useState('15');
+  const [seats, setSeats] = useState('20');
+  const [open, setOpen] = useState<number | null>(null);
+
+  return (
+    <Panel className="mb-6">
+      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Welcome times and sessions</h2>
+      <p className="mb-4 text-sm text-fg-2">
+        Everyone books one 15-minute Discord welcome first, then any play sessions. Booked players get an email with the
+        Discord link 15 minutes before.
+      </p>
+      {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
+      {error && <Notice tone="error">{error}</Notice>}
+      <form
+        className="mb-5 rounded-lg border border-line bg-field p-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!token) return;
+          void run(async () => {
+            await seasonAdmin.addSlot(token, SLUG, {
+              kind,
+              starts_at: fromLocalInput(start),
+              duration_min: Number(length),
+              capacity: Number(seats),
+            });
+            setStart('');
+            reload();
+            onChanged();
+          }, 'Added.');
+        }}
+      >
+        <fieldset className="mb-3 flex flex-wrap gap-2">
+          <legend className="mb-2 block font-display text-xs uppercase tracking-widest text-fg-2">Add a time</legend>
+          {(['welcome', 'session'] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={kind === k}
+              className={`btn ${kind === k ? 'cash' : 'ghost'}`}
+              onClick={() => {
+                setKind(k);
+                setLength(k === 'welcome' ? '15' : '60');
+              }}
+            >
+              {k === 'welcome' ? 'Discord welcome' : 'Play session'}
+            </button>
+          ))}
+        </fieldset>
+        <Field label="Starts (your local time)" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Minutes" type="number" min={5} max={480} value={length} onChange={(e) => setLength(e.target.value)} />
+          <Field label="Seats" type="number" min={1} max={500} value={seats} onChange={(e) => setSeats(e.target.value)} />
+        </div>
+        <button type="submit" className="btn gold" disabled={busy || !start}>
+          Add {kind === 'welcome' ? 'welcome time' : 'session'}
+        </button>
+      </form>
+      {data === null ? (
+        <Spinner />
+      ) : data.length === 0 ? (
+        <p className="text-sm text-fg-3">No times yet.</p>
+      ) : (
+        <ul className="divide-y divide-line rounded-lg border border-line bg-paper">
+          {data.map((slot) => (
+            <li key={slot.id} className="px-3 py-2 text-sm">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <span>
+                  <strong className={slot.kind === 'welcome' ? 'text-teal-text' : 'text-fg'}>
+                    {slot.kind === 'welcome' ? 'Welcome' : 'Session'}
+                  </strong>{' '}
+                  {dayLabel(slot.starts_at)}, <span className="font-mono">{timeRange(slot.starts_at, slot.ends_at)}</span>
+                  <span className="block text-fg-2">
+                    {slot.capacity - slot.seats_left} of {slot.capacity} booked
+                    {slot.waitlist_count ? ` · ${slot.waitlist_count} waiting` : ''}
+                    {slot.status === 'draft' ? ' · draft' : ''}
+                  </span>
+                </span>
+                <span className="flex gap-3">
+                  <button type="button" className="underline" onClick={() => setOpen(open === slot.id ? null : slot.id)}>
+                    {open === slot.id ? 'Hide' : 'Who'}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-red-text underline"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!token || !window.confirm('Cancel this time? Everyone booked gets an email.')) return;
+                      void run(async () => {
+                        await seasonAdmin.cancelSlot(token, SLUG, slot.id);
+                        reload();
+                        onChanged();
+                      }, 'Cancelled, and everyone booked was told.');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </span>
+              </div>
+              {open === slot.id && <Roster slot={slot} />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function personStatus(m: SeasonPerson): string {
+  if (m.unsubscribed_at) return 'unsubscribed';
+  if (m.welcome_at) return `welcome ${shortDate(m.welcome_at)}${m.sessions ? ` · ${m.sessions} session${m.sessions > 1 ? 's' : ''}` : ''}`;
+  if (m.first_signin_at) return 'signed in';
+  if (m.signin_sent_at) return 'sign-in email sent';
+  if (m.interested_at) return 'said yes';
+  if (m.invite_sent_at) return 'invited';
+  return 'not emailed yet';
+}
+
+function People({ version, onChanged }: { version: number; onChanged: () => void }) {
+  const { data, reload, token } = useAdmin((t) => seasonAdmin.people(t, SLUG), [version]);
+  const { busy, note, run } = useAction();
+  const [q, setQ] = useState('');
+  const rows = (data ?? []).filter((m) => `${m.email} ${m.name ?? ''} ${m.discord_name ?? ''}`.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <Panel className="mb-6">
+      <h2 className="mb-4 font-display text-lg uppercase tracking-wide">People ({data?.length ?? 0})</h2>
+      {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
+      <input className="field-input mb-4" placeholder="Search" aria-label="Search people" value={q} onChange={(e) => setQ(e.target.value)} />
+      {data === null ? (
+        <Spinner />
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-fg-3">Nobody yet.</p>
+      ) : (
+        <ul className="divide-y divide-line rounded-lg border border-line bg-paper">
+          {rows.map((m) => (
+            <li key={m.id} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2 text-sm">
+              <span className="min-w-0">
+                <strong className="break-all">{m.email}</strong>
+                {m.name && <span className="text-fg-3"> · {m.name}</span>}
+                <span className="block text-fg-2">
+                  {personStatus(m)}
+                  {m.platforms.length ? ` · ${m.platforms.join(', ')}` : ''}
+                  {m.discord_name ? ` · Discord ${m.discord_name}` : ''}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="text-red-text underline"
+                disabled={busy}
+                onClick={() => {
+                  if (!token || !window.confirm(`Take ${m.email} off the list? Their bookings are cancelled too.`)) return;
+                  void run(async () => {
+                    await seasonAdmin.removePerson(token, SLUG, m.id);
+                    reload();
+                    onChanged();
+                  }, `Removed ${m.email}.`);
+                }}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+export default function Season() {
+  const { data: season, error, reload } = useAdmin((t) => seasonAdmin.season(t, SLUG));
+  const [version, setVersion] = useState(0);
+  const changed = () => {
+    reload();
+    setVersion((v) => v + 1);
+  };
+
+  if (error) return <Notice tone="error">{error}</Notice>;
+  if (season === null) return <Spinner />;
+  const s = season.stats;
+
+  return (
+    <div className="max-w-2xl">
+      <h1 className="mb-1 font-display text-2xl uppercase tracking-wide">{season.name}</h1>
+      <p className="mb-4 text-sm text-fg-2">
+        {season.dates}
+        {season.status !== 'active' && ' · closed'}
+      </p>
+      {season.email.disabled > 0 && (
+        <Notice tone="error">
+          Email isn't switched on for the server yet, so {people(season.email.disabled)} weren't emailed. Nothing to do
+          here: it comes from the key the accounts server already has, on the next deploy.
+        </Notice>
+      )}
+      {season.email.failed > 0 && <Notice tone="error">{people(season.email.failed)} couldn't be emailed after five tries.</Notice>}
+      <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <Stat n={s.people} label="On the list" />
+        <Stat n={s.invited} label="Invited" />
+        <Stat n={s.interested} label="Said yes" />
+        <Stat n={s.signed_in} label="Signed in" />
+        <Stat n={s.with_welcome} label="Booked welcome" />
+        <Stat n={s.unsubscribed} label="Unsubscribed" />
+      </div>
+      <p className="mb-6 text-sm text-fg-3">
+        {season.email.pending ? `${season.email.pending} emails waiting to go out · ` : ''}
+        {season.email.bulk_sent_last_day} of {season.bulk_daily_limit} group emails sent in the last 24 hours
+      </p>
+      <AddPeople onChanged={changed} />
+      {EMAILS.map((e) => (
+        <EmailEditor key={e.kind} season={season} kind={e.kind} title={e.title} what={e.what} due={e.due(season)} onChanged={changed} />
+      ))}
+      <Times version={version} onChanged={changed} />
+      <SeasonSettings season={season} onChanged={changed} />
+      <People version={version} onChanged={changed} />
+    </div>
+  );
+}
