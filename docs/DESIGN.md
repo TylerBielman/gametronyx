@@ -669,9 +669,11 @@ Tyler's goal (2026-12-03): a playtest season for **Card Clash**, a mobile and PC
 1. **The list.** In **Admin → Card Clash**, Tyler pastes addresses, one per line (`email`, `Name <email>`, or two spreadsheet columns). Nothing is emailed yet.
 2. **The playtest email** (bulk, Tyler presses Send) has **two links**: an **explainer video** (an unlisted YouTube link set in admin, shown above the button) and the **Pick my sessions** button. The button opens `/signin#t=…`, which signs them in to the season and lands on `/playtest/card-clash`. **No account, no password, no form.** Signing in counts as a yes.
 3. **The season page** `/playtest/card-clash`: the intro and the video, **Join the Discord**, **How you'll play** (iPhone / Android / PC, Discord username optional) and **Pick play sessions**. Bookings can be cancelled on the same page.
-4. Each booking gets a confirmation email (with a Google Calendar link), and every confirmed player gets a **reminder 10 minutes before** with the Discord link, unless they untick "Email me a reminder" on the season page (on by default). A seat freed from a full time goes to the first person on its waitlist, who is emailed.
+4. Each booking gets a confirmation email with a **calendar file (.ics, in UTC)** and a Google Calendar link, and every confirmed player gets a **reminder 10 minutes before** with the Discord link, unless they untick "Email me a reminder" on the season page (on by default). A seat freed from a full time goes to the first person on its waitlist, who is emailed.
 
 There is **no Discord welcome** any more (U33 replaces U31's mandatory welcome). The server still supports one (`require_welcome`, slot kind `welcome`) but admin no longer offers it. The earlier "I'm in" page `/im-in` and the second sign-in email remain in the server for links already out, and are not used.
+
+**Time zones (U35).** Session times are stored in UTC. Admin reads what Tyler types in his laptop's zone. The season page shows each viewer's device zone and names it with its offset ("America/Vancouver (UTC−7)"). Emails use the zone the reader's browser reported at sign-in, with its offset ("6:00 PM PDT (UTC−7)"), or UTC if unknown. Calendar files and links are in UTC, so every calendar places them in its own zone.
 
 Signed out, the season page offers **"Email me a sign-in link"**. Only addresses on the season's list get one, and the page never says whether an address is on it.
 

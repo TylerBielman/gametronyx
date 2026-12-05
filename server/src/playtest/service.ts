@@ -3,7 +3,7 @@
 // each person on a season's list signs in with emailed links, and their session is a random token stored hashed.
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db.js';
-import { enqueue, groupMail, noticeMail, signinLinkMail, bulkSentLastDay, type Mail } from './email.js';
+import { enqueue, groupMail, icsEvent, noticeMail, signinLinkMail, bulkSentLastDay, utcOffset, type Mail } from './email.js';
 
 export class PlaytestError extends Error {
   constructor(
@@ -272,11 +272,17 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     const opts: Intl.DateTimeFormatOptions = {
       weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
     };
-    try {
-      return new Date(slot.starts_at).toLocaleString('en-US', { ...opts, timeZone: tz || 'UTC' });
-    } catch {
-      return new Date(slot.starts_at).toLocaleString('en-US', { ...opts, timeZone: 'UTC' });
+    // The reader's zone (from their browser at sign-in), named and with its UTC offset, so "PDT" in December
+    // (Vancouver's permanent UTC−7) can't be misread. Unknown zone: UTC.
+    const at = new Date(slot.starts_at);
+    for (const zone of [tz || 'UTC', 'UTC']) {
+      try {
+        return `${at.toLocaleString('en-US', { ...opts, timeZone: zone })} (${utcOffset(at, zone)})`;
+      } catch {
+        /* a zone this server doesn't know: fall back to UTC */
+      }
     }
+    return at.toISOString();
   };
 
   const slotLabel = (s: SeasonRow, slot: SlotRow) =>
@@ -293,16 +299,31 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     return `https://calendar.google.com/calendar/render?${q.toString()}`;
   }
 
-  function notify(s: SeasonRow, p: PersonRow, slot: SlotRow, subject: string, lead: string) {
+  function calendarFile(s: SeasonRow, p: PersonRow, slot: SlotRow, cancelled = false) {
+    return icsEvent({
+      uid: `pt-${slot.id}-${p.id}@gametronyx.com`,
+      start: slot.starts_at,
+      end: endsAt(slot),
+      title: slotLabel(s, slot),
+      description: `On Discord${s.discord_invite ? `: ${s.discord_invite}` : ''}. Change or cancel: ${urls.site}/playtest/${s.slug}`,
+      url: `${urls.site}/playtest/${s.slug}`,
+      now: iso(),
+      // Seconds since the slot was made: grows with every change, as calendars need.
+      sequence: Math.max(0, Math.floor((now().getTime() - Date.parse(slot.created_at)) / 1000)),
+      cancelled,
+    });
+  }
+
+  function notify(s: SeasonRow, p: PersonRow, slot: SlotRow, subject: string, lead: string, ics: 'add' | 'cancel' | null = 'add') {
     enqueue(
       db,
       noticeMail(p.email, subject, p.name, [
         lead,
-        `${slotLabel(s, slot)}\n${fmtWhen(slot, p.timezone)} (${slot.duration_min} minutes)`,
+        `${slotLabel(s, slot)}\n${fmtWhen(slot, p.timezone)}, ${slot.duration_min} minutes`,
         s.discord_invite ? `Discord: ${s.discord_invite}` : '',
-        `Add it to your calendar: ${calendarUrl(s, slot)}`,
+        ics === 'add' ? `Add it to your calendar: open the attached file, or ${calendarUrl(s, slot)}` : '',
         `Change or cancel: ${urls.site}/playtest/${s.slug}`,
-      ]),
+      ], ics ? [calendarFile(s, p, slot, ics === 'cancel')] : null),
       'season_notice',
       iso(),
     );
@@ -470,7 +491,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           slot.id, p.id, full ? 'waitlisted' : 'confirmed', iso(),
         );
         const label = slotLabel(s, slot);
-        if (full) notify(s, p, slot, `You're on the waitlist: ${label}`, "That time is full, so you're on the waitlist. We'll email you if a seat opens.");
+        if (full) notify(s, p, slot, `You're on the waitlist: ${label}`, "That time is full, so you're on the waitlist. We'll email you if a seat opens.", null);
         else notify(s, p, slot, `You're booked: ${label}`, "You're booked. See you there!");
         const out = slotOut(s, slot, p.id);
         const message = full
@@ -723,7 +744,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
             db.prepare(`UPDATE pt_signups SET join_sent_at = NULL WHERE slot_id = ?`).run(slot.id);
             for (const g of db.prepare(`SELECT * FROM pt_signups WHERE slot_id = ? AND status IN ('confirmed', 'waitlisted')`).all(slot.id) as unknown as SignupRow[]) {
               const p = personById(g.person_id);
-              if (p) notify(s, p, slot, `Time changed: ${slotLabel(s, slot)}`, 'Heads up: this session has a new time.');
+              if (p) notify(s, p, slot, `Time changed: ${slotLabel(s, slot)}`, 'Heads up: this session has a new time.', g.status === 'confirmed' ? 'add' : null);
             }
           }
           promote(s, slot);
@@ -747,7 +768,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           db.prepare(`UPDATE pt_signups SET status = 'cancelled', cancelled_at = ? WHERE id = ?`).run(iso(), g.id);
           const p = personById(g.person_id);
           if (p && slot.starts_at > iso())
-            notify(s, p, slot, `Cancelled: ${slotLabel(s, slot)}`, `Sorry, this time was cancelled. Pick another at ${urls.site}/playtest/${s.slug}`);
+            notify(s, p, slot, `Cancelled: ${slotLabel(s, slot)}`, `Sorry, this time was cancelled. Pick another at ${urls.site}/playtest/${s.slug}`, g.status === 'confirmed' ? 'cancel' : null);
         }
       });
     },

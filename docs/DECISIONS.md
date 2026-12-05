@@ -65,6 +65,7 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 | U32 | Where Card Clash lives | Gametronyx's **own server** (`server/`, scores.gametronyx.com), Card Clash only, not the shared accounts API. Tyler, 2026-12-03: "it should have its own backend" |
 | U33 | Card Clash flow, revised | One email with **two links**: an explainer video and Pick my sessions (which signs them straight in). **No Discord welcome.** The video is an unlisted YouTube link set in admin, not hosted on Gametronyx. Replaces U31's welcome and two-email flow (Tyler, 2026-12-03) |
 | U34 | Card Clash reminders | An email **10 minutes before** each booked session, with an opt-out on the Card Clash page (Tyler, 2026-12-03) |
+| U35 | Card Clash time zones | Booking emails attach a calendar file and give times with the UTC offset; the season page names the zone it shows times in (Tyler, 2026-12-05) |
 
 ## Agent calls (for Tyler's review)
 

@@ -287,6 +287,38 @@ describe('booking', () => {
     expect(outbox('season_starting')[0].text).toContain('starts in about 10 minutes');
   });
 
+  it('booking emails give the reader\'s zone with its offset, and attach a UTC calendar file', async () => {
+    const play = await slot('session', 30);
+    const session = await signIn('a@example.test'); // signed in from America/Chicago
+    await call('POST', `${S}/slots/${play}/book`, session);
+    const row = db.prepare(`SELECT text, attachments FROM pt_outbox WHERE kind = 'season_notice' ORDER BY id DESC LIMIT 1`).get() as {
+      text: string;
+      attachments: string;
+    };
+    expect(row.text).toMatch(/at 12:00 PM CST \(UTC\u22126\)/);
+    const [file] = JSON.parse(row.attachments) as { filename: string; content: string; content_type: string }[];
+    expect(file).toMatchObject({ filename: 'card-clash-session.ics', content_type: 'text/calendar' });
+    const ics = Buffer.from(file.content, 'base64').toString();
+    expect(ics).toContain('DTSTART:20261206T180000Z');
+    expect(ics).toContain('DTEND:20261206T190000Z');
+    expect(ics).toContain('METHOD:PUBLISH');
+
+    // Cancelling the time sends a calendar cancellation for the same event.
+    await call('DELETE', `${A}/slots/${play}`, 'tyler');
+    const cancel = db.prepare(`SELECT attachments FROM pt_outbox WHERE kind = 'season_notice' ORDER BY id DESC LIMIT 1`).get() as { attachments: string };
+    const cics = Buffer.from((JSON.parse(cancel.attachments) as { content: string }[])[0].content, 'base64').toString();
+    expect(cics).toContain('METHOD:CANCEL');
+    expect(cics.match(/UID:(.*)/)![1]).toBe(ics.match(/UID:(.*)/)![1]);
+  });
+
+  it('a Vancouver reader sees UTC\u22127 in December, and an unknown zone falls back to UTC', async () => {
+    const { utcOffset } = await import('../src/playtest/email.js');
+    expect(utcOffset(new Date('2026-12-20T02:00:00Z'), 'America/Vancouver')).toBe('UTC\u22127');
+    expect(utcOffset(new Date('2026-12-20T02:00:00Z'), 'America/Los_Angeles')).toBe('UTC\u22128');
+    expect(utcOffset(new Date('2026-12-20T02:00:00Z'), 'Europe/Berlin')).toBe('UTC+1');
+    expect(utcOffset(new Date('2026-12-20T02:00:00Z'), 'Asia/Kolkata')).toBe('UTC+5:30');
+  });
+
   it('admin can see the roster and cancel a time, telling everyone booked', async () => {
     const w = await slot('welcome', 24);
     const session = await signIn('a@example.test');

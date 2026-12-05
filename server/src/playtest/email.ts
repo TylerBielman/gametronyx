@@ -9,6 +9,14 @@ export interface Mail {
   text: string;
   html?: string | null;
   headers?: Record<string, string> | null;
+  /** Small files, base64 (the booking email's calendar file). */
+  attachments?: Attachment[] | null;
+}
+
+export interface Attachment {
+  filename: string;
+  content: string;
+  content_type: string;
 }
 
 /** Sends one email; returns the provider's id. Swapped out in tests. */
@@ -25,6 +33,7 @@ export function resendTransport(config: EmailConfig, fetchFn: typeof fetch = fet
     const body: Record<string, unknown> = { from: config.from, to: [mail.to], subject: mail.subject, text: mail.text };
     if (mail.html) body.html = mail.html;
     if (mail.headers) body.headers = mail.headers;
+    if (mail.attachments?.length) body.attachments = mail.attachments;
     if (config.replyTo) body.reply_to = config.replyTo;
     const response = await fetchFn('https://api.resend.com/emails', {
       method: 'POST',
@@ -147,17 +156,49 @@ export function signinLinkMail(to: string, name: string | null, url: string, ttl
 }
 
 /** Plain-text notices about bookings (confirmed, waitlisted, a seat opened, the 10-minute reminder, changes). */
-export function noticeMail(to: string, subject: string, name: string | null, lines: string[]): Mail {
-  return { to, subject, text: `${greeting(name)}\n\n${lines.filter(Boolean).join('\n\n')}${SIGNATURE}` };
+export function noticeMail(to: string, subject: string, name: string | null, lines: string[], attachments: Attachment[] | null = null): Mail {
+  return { to, subject, text: `${greeting(name)}\n\n${lines.filter(Boolean).join('\n\n')}${SIGNATURE}`, attachments };
+}
+
+/** "UTC−7", "UTC+1", "UTC+5:30" for a zone at a moment. */
+export function utcOffset(at: Date, timeZone: string): string {
+  const part = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' })
+    .formatToParts(at)
+    .find((p) => p.type === 'timeZoneName')?.value;
+  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(part ?? '');
+  if (!m) return 'UTC';
+  return `UTC${m[1] === '-' ? '\u2212' : '+'}${Number(m[2])}${m[3] === '00' ? '' : `:${m[3]}`}`;
+}
+
+const icsText = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+const icsStamp = (iso: string) => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+
+/** A one-event calendar file in UTC, so Apple Calendar, Outlook and Google all place it in the reader's own zone.
+ *  `sequence` goes up when the time changes, so calendars update the event rather than add a second one. */
+export function icsEvent(e: { uid: string; start: string; end: string; title: string; description: string; url: string; now: string; sequence: number; cancelled?: boolean }): Attachment {
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Gametronyx//Playtest//EN', 'CALSCALE:GREGORIAN',
+    `METHOD:${e.cancelled ? 'CANCEL' : 'PUBLISH'}`,
+    'BEGIN:VEVENT',
+    `UID:${e.uid}`, `DTSTAMP:${icsStamp(e.now)}`, `SEQUENCE:${e.sequence}`,
+    `DTSTART:${icsStamp(e.start)}`, `DTEND:${icsStamp(e.end)}`,
+    `SUMMARY:${icsText(e.title)}`, `DESCRIPTION:${icsText(e.description)}`, `URL:${e.url}`, 'LOCATION:Discord',
+    `STATUS:${e.cancelled ? 'CANCELLED' : 'CONFIRMED'}`,
+    'END:VEVENT', 'END:VCALENDAR', '',
+  ];
+  return { filename: 'card-clash-session.ics', content: Buffer.from(lines.join('\r\n')).toString('base64'), content_type: 'text/calendar' };
 }
 
 // --- outbox --------------------------------------------------------------------------------------------------
 
 export function enqueue(db: Db, mail: Mail, kind: string, now: string, bulk = false): void {
   db.prepare(
-    `INSERT INTO pt_outbox (to_email, kind, subject, text, html, headers, bulk, send_after, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(mail.to, kind, mail.subject, mail.text, mail.html ?? null, mail.headers ? JSON.stringify(mail.headers) : null, bulk ? 1 : 0, now, now);
+    `INSERT INTO pt_outbox (to_email, kind, subject, text, html, headers, attachments, bulk, send_after, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    mail.to, kind, mail.subject, mail.text, mail.html ?? null, mail.headers ? JSON.stringify(mail.headers) : null,
+    mail.attachments?.length ? JSON.stringify(mail.attachments) : null, bulk ? 1 : 0, now, now,
+  );
 }
 
 interface OutboxRow {
@@ -167,6 +208,7 @@ interface OutboxRow {
   text: string;
   html: string | null;
   headers: string | null;
+  attachments: string | null;
   bulk: number;
   attempts: number;
 }
@@ -219,7 +261,8 @@ export async function sendDue(
       const attempts = row.attempts + 1;
       try {
         const id = await transport(
-          { to: row.to_email, subject: row.subject, text: row.text, html: row.html, headers: row.headers ? (JSON.parse(row.headers) as Record<string, string>) : null },
+          { to: row.to_email, subject: row.subject, text: row.text, html: row.html, headers: row.headers ? (JSON.parse(row.headers) as Record<string, string>) : null,
+            attachments: row.attachments ? (JSON.parse(row.attachments) as Attachment[]) : null },
           `gtx-pt-${row.id}`,
         );
         db.prepare(`UPDATE pt_outbox SET status = 'sent', attempts = ?, provider_id = ?, sent_at = ?, last_error = NULL WHERE id = ?`).run(
