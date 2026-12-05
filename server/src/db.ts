@@ -197,6 +197,10 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
   (db) => {
     db.exec('ALTER TABLE pt_people ADD COLUMN reminders INTEGER NOT NULL DEFAULT 1');
   },
+  // 5: email attachments (the booking email's calendar file). Nothing else changes.
+  (db) => {
+    db.exec('ALTER TABLE pt_outbox ADD COLUMN attachments TEXT');
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

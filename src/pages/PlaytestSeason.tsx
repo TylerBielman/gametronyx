@@ -12,7 +12,7 @@ import {
   type SeasonPage,
   type SeasonSlot,
 } from '../lib/playtestApi';
-import { dayLabel, lengthLabel, timeRange, whenLabel } from '../lib/time';
+import { dayLabel, lengthLabel, localZoneLabel, timeRange, whenLabel } from '../lib/time';
 import { SeatLine } from './Schedule';
 
 const PLATFORMS: [Platform, string][] = [
@@ -339,7 +339,10 @@ export default function PlaytestSeason() {
         </Panel>
       ) : (
         <>
-          <p className="mb-6 text-sm text-fg-3">Times are in your time zone. You can change or cancel here any time.</p>
+          <p className="mb-6 text-sm text-fg-3">
+            Times are shown for <strong className="text-fg-2">{localZoneLabel()}</strong>, from your device. If that's not
+            where you are, fix your device's time zone. You can change or cancel here any time.
+          </p>
 
           {page.require_welcome && (
             <Panel className="mb-6">

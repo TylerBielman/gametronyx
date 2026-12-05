@@ -13,6 +13,21 @@ export function dayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
+/** "America/Vancouver (UTC−7)": the zone this device shows times in, for the season page. */
+export function localZoneLabel(at = new Date()): string {
+  let zone = '';
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
+  } catch {
+    /* unnamed zone */
+  }
+  const minutes = -at.getTimezoneOffset();
+  const h = Math.floor(Math.abs(minutes) / 60);
+  const m = Math.abs(minutes) % 60;
+  const offset = `UTC${minutes < 0 ? '\u2212' : '+'}${h}${m ? `:${String(m).padStart(2, '0')}` : ''}`;
+  return zone ? `${zone.replace(/_/g, ' ')} (${offset})` : offset;
+}
+
 function zoneName(d: Date): string {
   return zoneFmt.formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? '';
 }
