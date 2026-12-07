@@ -187,6 +187,29 @@ describe('the season page', () => {
     expect((call[1] as RequestInit).headers).toMatchObject({ Authorization: 'Bearer sess' });
   });
 
+  it('shows the NDA first, and one tap opens the sessions', async () => {
+    saveSession({ season: 'card-clash', token: 'sess' });
+    const nda = { text: 'Keep it secret.\n\nYou agree not to:\n- Stream it.\n- Share it.', version: 'v1', agreed_at: null };
+    const open = { require_welcome: false, welcome_slots: [] };
+    const fetch = mockApi([
+      { path: '/playtest/me', body: page({ ...open, intro: '', sessions: [], nda }) },
+      {
+        method: 'POST',
+        path: '/playtest/me/nda',
+        body: page({ ...open, discord_invite_url: 'https://discord.gg/cardclash', nda: { ...nda, agreed_at: iso(1) } }),
+      },
+    ]);
+    renderAt('/playtest/card-clash', route);
+    expect(await screen.findByRole('heading', { name: 'You agree not to' })).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Stream it.', 'Share it.']);
+    expect(screen.queryByText('Pick play sessions')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'I agree' }));
+    expect(await screen.findByRole('button', { name: 'Pick' })).toBeEnabled();
+    expect(screen.getByRole('link', { name: /Join the Discord/ })).toBeInTheDocument();
+    expect(screen.getByText(/You agreed to the playtest NDA on/)).toBeInTheDocument();
+    expect(bodyOf(fetch, '/playtest/me/nda')).toEqual({ version: 'v1' });
+  });
+
   it('saves platforms with one tap', async () => {
     saveSession({ season: 'card-clash', token: 'sess' });
     const fetch = mockApi([

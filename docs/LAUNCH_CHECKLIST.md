@@ -272,10 +272,10 @@ What players see and how it works is in DESIGN §17. It runs on Gametronyx's own
 
 1. Upload the explainer video to YouTube as **Unlisted** and copy its link.
 2. **Season page**: paste the video link, the permanent Discord invite (Discord server → Invite People → Edit invite link → Expire after: Never), check the dates and pitch, and write the intro (how players get the build). **Save season page**.
-3. **Sessions**: add each play session.
+3. **NDA**: read the wording and change anything you like. Players agree to it before they see the intro, Discord or sessions. Then **Sessions**: add each play session.
 4. **Add people**: paste the list.
 5. **Playtest email**: check the wording, **Preview**, **Send test** to yourself, tap both links in your inbox, then **Send to N people**.
-6. Watch the counts at the top, the People list (platforms, Discord names, sessions booked) and **Who** on each session.
+6. Watch the counts at the top, the People list (NDA agreed, platforms, Discord names, sessions booked) and **Who** on each session.
 7. After Jan 2: untick **Season open**.
 
 If a red note at the top says email isn't switched on, the accounts server's `.env.production` has no `RESEND_API_KEY_GTX`; tell Claude.

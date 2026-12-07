@@ -107,6 +107,11 @@ export function playtestRoutes(app: FastifyInstance, { service, admin, now }: Pl
     return p ? service.saveMe(p, body(request)) : reply;
   });
 
+  app.post(`${P}/me/nda`, async (request, reply) => {
+    const p = person(request, reply);
+    return p ? service.agreeNda(p, body(request).version) : reply;
+  });
+
   app.post(`${P}/sign-out`, async (request) => {
     const token = bearer(request);
     if (token) service.signOut(token);

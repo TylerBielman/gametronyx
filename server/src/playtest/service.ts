@@ -36,6 +36,8 @@ export interface SeasonRow {
   signin_launched_at: string | null;
   video_url: string | null;
   video_label: string;
+  /** What playtesters agree to before anything else; empty for no NDA. */
+  nda_text: string;
   created_at: string;
 }
 
@@ -101,6 +103,8 @@ export const TTL = {
 };
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+/** Names one exact wording of the NDA. */
+const ndaVersion = (text: string) => hash(text).slice(0, 16);
 
 export interface Urls {
   /** The public site, e.g. https://gametronyx.com */
@@ -164,6 +168,20 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       ? { subject: s.invite_subject, heading: s.invite_heading, body: s.invite_body, button: s.invite_button }
       : { subject: s.signin_subject, heading: s.signin_heading, body: s.signin_body, button: s.signin_button };
   }
+
+  // --- the NDA (U36) -------------------------------------------------------------------------------------------
+
+  function agreement(p: PersonRow) {
+    return db
+      .prepare('SELECT nda_text, nda_version, agreed_at FROM pt_nda_agreements WHERE season = ? AND email_lc = ?')
+      .get(p.season, p.email_lc) as { nda_text: string; nda_version: string; agreed_at: string } | undefined;
+  }
+
+  /** True while this person still has to agree. Until then they get no intro, Discord invite or session booking. */
+  const needsNda = (s: SeasonRow, p: PersonRow) => !!s.nda_text && !agreement(p);
+  const discordFor = (s: SeasonRow, p: PersonRow) => (needsNda(s, p) ? null : s.discord_invite);
+  const ndaLine = (s: SeasonRow, p: PersonRow) =>
+    needsNda(s, p) ? `Before you play, agree to the short playtest NDA to get the Discord link: ${urls.site}/playtest/${s.slug}` : '';
 
   const video = (s: SeasonRow) => (s.video_url ? { label: s.video_label, url: s.video_url } : null);
 
@@ -305,7 +323,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       start: slot.starts_at,
       end: endsAt(slot),
       title: slotLabel(s, slot),
-      description: `On Discord${s.discord_invite ? `: ${s.discord_invite}` : ''}. Change or cancel: ${urls.site}/playtest/${s.slug}`,
+      description: `On Discord${discordFor(s, p) ? `: ${discordFor(s, p)}` : ''}. Change or cancel: ${urls.site}/playtest/${s.slug}`,
       url: `${urls.site}/playtest/${s.slug}`,
       now: iso(),
       // Seconds since the slot was made: grows with every change, as calendars need.
@@ -320,7 +338,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       noticeMail(p.email, subject, p.name, [
         lead,
         `${slotLabel(s, slot)}\n${fmtWhen(slot, p.timezone)}, ${slot.duration_min} minutes`,
-        s.discord_invite ? `Discord: ${s.discord_invite}` : '',
+        discordFor(s, p) ? `Discord: ${discordFor(s, p)}` : '',
+        ics === 'cancel' ? '' : ndaLine(s, p),
         ics === 'add' ? `Add it to your calendar: open the attached file, or ${calendarUrl(s, slot)}` : '',
         `Change or cancel: ${urls.site}/playtest/${s.slug}`,
       ], ics ? [calendarFile(s, p, slot, ics === 'cancel')] : null),
@@ -359,23 +378,39 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
   function page(p: PersonRow) {
     const s = season(p.season);
     const welcome = liveWelcome(p.id);
+    const agreed = agreement(p);
+    const locked = needsNda(s, p);
+    const slotsOf = (kind: SlotRow['kind']) =>
+      s.status !== 'active'
+        ? []
+        : upcomingSlots(s.slug, kind)
+            .map((slot) => slotOut(s, slot, p.id))
+            // Someone who booked before the NDA existed can still see and cancel their own bookings.
+            .filter((slot) => !locked || slot.my_signup);
     return {
       slug: s.slug,
       name: s.name,
       dates: s.dates,
-      intro: s.intro,
+      // The intro says how to get the game, so it waits for the NDA like the Discord invite.
+      intro: locked ? '' : s.intro,
       game_name: s.game_name,
       game_pitch: s.pitch,
       status: s.status,
       require_welcome: !!s.require_welcome,
       has_welcome: !!welcome,
       // The invite is shown once the welcome is booked, so everyone arrives knowing when to show up.
-      discord_invite_url: !s.require_welcome || welcome ? s.discord_invite : null,
+      discord_invite_url: !s.require_welcome || welcome ? discordFor(s, p) : null,
       video_url: s.video_url,
       video_label: s.video_label,
+      // Once agreed, the wording they agreed to, even if it has been edited since.
+      nda: agreed
+        ? { text: agreed.nda_text, version: agreed.nda_version, agreed_at: agreed.agreed_at }
+        : s.nda_text
+          ? { text: s.nda_text, version: ndaVersion(s.nda_text), agreed_at: null }
+          : null,
       me: { name: p.name, email: p.email, platforms: splitPlatforms(p.platforms), discord_name: p.discord_name, reminders: !!p.reminders },
-      welcome_slots: s.status === 'active' ? upcomingSlots(s.slug, 'welcome').map((slot) => slotOut(s, slot, p.id)) : [],
-      sessions: s.status === 'active' ? upcomingSlots(s.slug, 'session').map((slot) => slotOut(s, slot, p.id)) : [],
+      welcome_slots: slotsOf('welcome'),
+      sessions: slotsOf('session'),
     };
   }
 
@@ -471,11 +506,37 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       return page(personById(p.id)!);
     },
 
+    /** "I agree". `version` is the wording that was on their screen, so nobody agrees to text they didn't see. */
+    agreeNda(p: PersonRow, version: unknown) {
+      return tx(() => {
+        const s = season(p.season);
+        if (agreement(p) || !s.nda_text) return page(p);
+        if (version !== ndaVersion(s.nda_text)) throw new PlaytestError(409, 'The agreement was just updated. Read the new version, then agree.');
+        db.prepare(
+          'INSERT INTO pt_nda_agreements (season, email, email_lc, name, nda_text, nda_version, agreed_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ).run(s.slug, p.email, p.email_lc, p.name, s.nda_text, ndaVersion(s.nda_text), iso());
+        // Their copy counts as group mail, so it can't use up the room kept for booking emails and sign-in links.
+        enqueue(
+          db,
+          noticeMail(p.email, `Your copy of the ${s.game_name} playtest NDA`, p.name, [
+            `Thanks for agreeing to the ${s.game_name} playtest NDA. Here's your copy.`,
+            s.nda_text,
+            `Agreed by ${p.email} on ${iso().slice(0, 10)} at ${iso().slice(11, 16)} UTC.`,
+          ]),
+          'season_nda',
+          iso(),
+          true,
+        );
+        return page(p);
+      });
+    },
+
     /** Book a seat (or the waitlist). Booking another welcome moves the welcome booking. */
     book(p: PersonRow, slotId: number) {
       return tx(() => {
         const s = season(p.season);
         if (s.status !== 'active') throw new PlaytestError(409, 'This playtest has finished.');
+        if (needsNda(s, p)) throw new PlaytestError(409, 'Agree to the playtest NDA first. Refresh the page to see it.');
         const slot = slotFor(s, slotId);
         if (slot.status !== 'open' || slot.starts_at <= iso()) throw new PlaytestError(409, "That time isn't open any more.");
         const existing = liveSignup(slot.id, p.id);
@@ -535,6 +596,9 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           invited: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND invite_sent_at IS NOT NULL'),
           interested: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND interested_at IS NOT NULL'),
           signin_due: due(s, 'signin').length,
+          nda_agreed: q(
+            `SELECT COUNT(*) AS n FROM pt_people p JOIN pt_nda_agreements a ON a.season = p.season AND a.email_lc = p.email_lc WHERE p.season = ?`,
+          ),
           signed_in: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND first_signin_at IS NOT NULL'),
           unsubscribed: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND unsubscribed_at IS NOT NULL'),
           with_session: q(
@@ -558,7 +622,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     updateSeason(slug: string, body: Record<string, unknown>) {
       const s = season(slug);
       const text: Record<string, number> = {
-        name: 80, game_name: 80, dates: 80, pitch: 300, intro: 2000,
+        name: 80, game_name: 80, dates: 80, pitch: 300, intro: 2000, nda_text: 8000,
         invite_subject: 150, invite_heading: 150, invite_body: 3000, invite_button: 40,
         signin_subject: 150, signin_heading: 150, signin_body: 3000, signin_button: 40,
       };
@@ -566,9 +630,9 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       const values: (string | number | null)[] = [];
       for (const [key, max] of Object.entries(text)) {
         if (body[key] === undefined) continue;
-        const value = String(body[key] ?? '').trim();
+        const value = String(body[key] ?? '').replace(/\r\n/g, '\n').trim();
         if (value.length > max) throw new PlaytestError(400, `${key.replace(/_/g, ' ')} is too long (${max} characters at most).`);
-        if (!value && !['dates', 'pitch', 'intro'].includes(key)) throw new PlaytestError(400, `${key.replace(/_/g, ' ')} can't be empty.`);
+        if (!value && !['dates', 'pitch', 'intro', 'nda_text'].includes(key)) throw new PlaytestError(400, `${key.replace(/_/g, ' ')} can't be empty.`);
         sets.push(`${key} = ?`);
         values.push(value);
       }
@@ -626,6 +690,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       }
       return rows.map((r) => ({
         id: r.id,
+        nda_agreed_at: agreement(r)?.agreed_at ?? null,
         email: r.email,
         name: r.name,
         source: r.source,
@@ -807,7 +872,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
             db,
             noticeMail(p.email, `Starting soon: ${slotLabel(s, row)}`, p.name, [
               `${slotLabel(s, row)} starts in about ${REMINDER_MINUTES} minutes.`,
-              s.discord_invite ? `Join on Discord: ${s.discord_invite}` : '',
+              discordFor(s, p) ? `Join on Discord: ${discordFor(s, p)}` : '',
+              ndaLine(s, p),
               row.channel ? `Channel: ${row.channel}` : '',
               row.notes ?? '',
               'Running late or can\'t make it? Just reply to this email.',

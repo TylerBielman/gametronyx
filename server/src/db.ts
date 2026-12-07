@@ -1,6 +1,7 @@
 // SQLite storage (Node's built-in node:sqlite). One file, scores.db, in DATA_DIR. Migrations are forward-only and
 // never delete rows; each runs once, in order, recorded in meta.schema_version.
 import { DatabaseSync } from 'node:sqlite';
+import { CARD_CLASH_NDA } from './playtest/nda.js';
 
 export type Db = DatabaseSync;
 
@@ -200,6 +201,25 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
   // 5: email attachments (the booking email's calendar file). Nothing else changes.
   (db) => {
     db.exec('ALTER TABLE pt_outbox ADD COLUMN attachments TEXT');
+  },
+  // 6: the playtest NDA (U36). Each yes keeps the exact wording agreed to, by address rather than person id, so the
+  // record outlives removing someone from the list. An empty nda_text means the season has no NDA.
+  (db) => {
+    db.exec(`
+      ALTER TABLE pt_seasons ADD COLUMN nda_text TEXT NOT NULL DEFAULT '';
+      CREATE TABLE pt_nda_agreements (
+        id INTEGER PRIMARY KEY,
+        season TEXT NOT NULL REFERENCES pt_seasons (slug),
+        email TEXT NOT NULL,
+        email_lc TEXT NOT NULL,
+        name TEXT,
+        nda_text TEXT NOT NULL,
+        nda_version TEXT NOT NULL,
+        agreed_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX pt_nda_agreements_email ON pt_nda_agreements (season, email_lc);
+    `);
+    db.prepare(`UPDATE pt_seasons SET nda_text = ? WHERE slug = 'card-clash'`).run(CARD_CLASH_NDA);
   },
 ];
 

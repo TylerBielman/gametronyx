@@ -14,6 +14,10 @@ const SECTIONS: [string, string][] = [
     'If Tyler adds your address to a playtest list, you get at most a short invite and a sign-in email for that playtest, each with an unsubscribe link. Tapping “I’m in” is the only way onto the list for sign-in emails.',
   ],
   [
+    'Playtest NDAs',
+    'If a playtest has an NDA, we keep a record that you agreed: your email address, your name if we have it, the time and the exact wording. We keep it while the NDA applies, even if you leave the playtest list, and email you a copy.',
+  ],
+  [
     'Feedback is public',
     'Feedback you send from inside a game becomes a GitHub issue in that game’s public repository, under your username. Your email is never included.',
   ],
@@ -25,7 +29,7 @@ const SECTIONS: [string, string][] = [
     'Email',
     'You get account emails (welcome, confirmation, password reset) and, if you sign up for a scheduled playtest, that session’s details. Reminder emails are optional and can be turned off.',
   ],
-  ['Deleting your account', 'Ask Tyler and he’ll delete your account and the data tied to it.'],
+  ['Deleting your account', 'Ask Tyler and he’ll delete your account and the data tied to it, apart from the record of any playtest NDA that still applies.'],
 ];
 
 export default function Privacy() {
