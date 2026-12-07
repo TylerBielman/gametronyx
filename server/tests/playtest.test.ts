@@ -61,13 +61,19 @@ async function addPeople(text: string, interested = false) {
   expect(res.statusCode).toBe(200);
   return res.json() as { added: number; already: number; invalid: string[] };
 }
-async function signIn(email: string) {
+async function signIn(email: string, agree = true) {
   await addPeople(email, true);
   expect((await call('POST', `${S}/seasons/card-clash/link`, null, { email })).statusCode).toBe(202);
   const mail = outbox('signin_link').find((r) => r.to_email === email)!;
   const res = await call('POST', `${S}/redeem`, null, { token: linkIn(mail, '/signin'), timezone: 'America/Chicago' });
   expect(res.statusCode).toBe(200);
-  return (res.json() as { session: string }).session;
+  const { session } = res.json() as { session: string };
+  if (agree) expect((await agreeNda(session)).statusCode).toBe(200);
+  return session;
+}
+async function agreeNda(session: string) {
+  const { nda } = (await call('GET', `${S}/me`, session)).json() as { nda: { version: string } };
+  return call('POST', `${S}/me/nda`, session, { version: nda.version });
 }
 async function slot(kind: 'welcome' | 'session', hoursAhead: number, capacity = 20) {
   const res = await call('POST', `${A}/slots`, 'tyler', {
@@ -197,6 +203,85 @@ describe('sign-in links', () => {
     const res = await call('PUT', `${S}/me`, session, { platforms: ['pc', 'iphone'], discord_name: ' sam#1 ' });
     expect(res.json().me).toMatchObject({ platforms: ['iphone', 'pc'], discord_name: 'sam#1' });
     expect((await call('PUT', `${S}/me`, session, { platforms: ['switch'] })).statusCode).toBe(400);
+  });
+});
+
+describe('the NDA', () => {
+  const DISCORD = 'https://discord.gg/cardclash';
+  const agreements = () => db.prepare('SELECT * FROM pt_nda_agreements').all() as { email: string; nda_text: string; agreed_at: string }[];
+
+  it('holds back the intro, the Discord invite and the sessions until they agree, then emails a copy', async () => {
+    await call('PATCH', A, 'tyler', { discord_invite: DISCORD, intro: 'Get the build at example.test' });
+    const play = await slot('session', 72);
+    const session = await signIn('a@example.test', false);
+    const before = (await call('GET', `${S}/me`, session)).json();
+    expect(before).toMatchObject({ intro: '', discord_invite_url: null, sessions: [], nda: { agreed_at: null } });
+    expect(before.nda.text).toContain('1605168 B.C. Ltd.');
+    expect((await call('POST', `${S}/slots/${play}/book`, session)).statusCode).toBe(409);
+    expect((await call('POST', `${S}/me/nda`, null, { version: before.nda.version })).statusCode).toBe(401);
+
+    const after = (await agreeNda(session)).json();
+    expect(after).toMatchObject({ intro: 'Get the build at example.test', discord_invite_url: DISCORD, nda: { agreed_at: now().toISOString() } });
+    expect(after.sessions).toHaveLength(1);
+    expect((await call('POST', `${S}/slots/${play}/book`, session)).statusCode).toBe(200);
+    // A second tap changes nothing and sends nothing.
+    await agreeNda(session);
+    expect(agreements()).toHaveLength(1);
+    const copies = outbox('season_nda');
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).toMatchObject({ to_email: 'a@example.test', bulk: 1 });
+    expect(copies[0].text).toContain(before.nda.text);
+    expect(copies[0].text).toContain('Agreed by a@example.test on 2026-12-05 at 12:00 UTC.');
+  });
+
+  it('only takes a yes to the wording that was on screen, and keeps that wording after an edit', async () => {
+    const early = await signIn('a@example.test');
+    const late = await signIn('b@example.test', false);
+    const seen = (await call('GET', `${S}/me`, late)).json().nda;
+    await call('PATCH', A, 'tyler', { nda_text: 'New wording.' });
+    expect((await call('POST', `${S}/me/nda`, late, { version: seen.version })).statusCode).toBe(409);
+    expect((await call('POST', `${S}/me/nda`, late, {})).statusCode).toBe(409);
+    expect((await agreeNda(late)).json().nda.text).toBe('New wording.');
+    expect((await call('GET', `${S}/me`, early)).json().nda).toMatchObject({ text: seen.text, agreed_at: expect.any(String) });
+  });
+
+  it('shows who agreed in admin, and the record outlives taking someone off the list', async () => {
+    await signIn('a@example.test');
+    await signIn('b@example.test', false);
+    expect((await call('GET', A, 'tyler')).json().stats).toMatchObject({ signed_in: 2, nda_agreed: 1 });
+    const people = (await call('GET', `${A}/people`, 'tyler')).json() as { id: number; email: string; nda_agreed_at: string | null }[];
+    expect(people.map((p) => [p.email, !!p.nda_agreed_at])).toEqual([['b@example.test', false], ['a@example.test', true]]);
+    expect((await call('DELETE', `${A}/people/${people[1].id}`, 'tyler')).statusCode).toBe(200);
+    expect(agreements().map((a) => a.email)).toEqual(['a@example.test']);
+    expect((await call('GET', A, 'tyler')).json().stats.nda_agreed).toBe(0);
+  });
+
+  it('someone booked before the NDA keeps their seat, but no email gives them the Discord link until they agree', async () => {
+    await call('PATCH', A, 'tyler', { discord_invite: DISCORD, nda_text: '' });
+    const mine = await slot('session', 1);
+    await slot('session', 5);
+    const session = await signIn('a@example.test', false);
+    expect((await call('GET', `${S}/me`, session)).json().nda).toBeNull();
+    await call('POST', `${S}/slots/${mine}/book`, session);
+    await call('PATCH', A, 'tyler', { nda_text: 'Keep it secret.' });
+
+    expect((await call('GET', `${S}/me`, session)).json().sessions.map((x: { id: number }) => x.id)).toEqual([mine]);
+    clock += 51 * 60_000;
+    expect(playtestService(db, { site: 'https://gametronyx.com', api: '' }, now).queueStartingSoon()).toBe(1);
+    const [reminder] = outbox('season_starting');
+    expect(reminder.text).not.toContain(DISCORD);
+    expect(reminder.text).toContain('agree to the short playtest NDA');
+    expect((await call('DELETE', `${S}/slots/${mine}/book`, session)).statusCode).toBe(200);
+  });
+
+  it('NDA copies go out ahead of queued invites, inside the daily limit', async () => {
+    await call('PATCH', A, 'tyler', { bulk_daily_limit: 1 });
+    await addPeople('x@example.test\ny@example.test');
+    await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 2 });
+    await signIn('a@example.test');
+    const sent: Mail[] = [];
+    await sendDue(db, async (mail) => `id-${sent.push(mail)}`, now, { bulkPauseMs: 0 });
+    expect(sent.map((m) => m.subject)).toEqual(['Your Gametronyx sign-in link', 'Your copy of the Card Clash playtest NDA']);
   });
 });
 

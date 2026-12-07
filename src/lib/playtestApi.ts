@@ -28,6 +28,9 @@ export interface SeasonPage {
   /** The explainer video (an unlisted YouTube link), if Tyler set one. */
   video_url: string | null;
   video_label: string;
+  /** The playtest NDA, or null when the season has none. Until `agreed_at` is set, the server holds back the intro,
+   *  the Discord invite and every session they haven't already booked. */
+  nda?: { text: string; version: string; agreed_at: string | null } | null;
   me: { name: string | null; email: string; platforms: Platform[]; discord_name: string | null; reminders: boolean };
   welcome_slots: SeasonSlot[];
   sessions: SeasonSlot[];
@@ -80,6 +83,8 @@ export const playtestApi = {
   me: (session: string) => request<SeasonPage>('/playtest/me', { token: session, base }),
   saveMe: (session: string, patch: { platforms?: Platform[]; discord_name?: string | null; reminders?: boolean }) =>
     request<SeasonPage>('/playtest/me', { method: 'PUT', json: patch, token: session, base }),
+  agreeNda: (session: string, version: string) =>
+    request<SeasonPage>('/playtest/me/nda', { json: { version }, token: session, base }),
   book: (session: string, slotId: number) =>
     request<{ slot: SeasonSlot; message: string; page: SeasonPage }>(`/playtest/slots/${slotId}/book`, {
       method: 'POST',
@@ -118,6 +123,8 @@ export interface AdminSeason extends SeasonCopy {
   discord_invite: string | null;
   video_url: string | null;
   video_label: string;
+  /** Empty for no NDA. */
+  nda_text: string;
   bulk_daily_limit: number;
   signin_launched_at: string | null;
   stats: {
@@ -127,6 +134,7 @@ export interface AdminSeason extends SeasonCopy {
     interested: number;
     signin_due: number;
     signed_in: number;
+    nda_agreed: number;
     unsubscribed: number;
     with_session: number;
     with_welcome: number;
@@ -143,6 +151,7 @@ export interface SeasonPerson {
   interested_at: string | null;
   signin_sent_at: string | null;
   first_signin_at: string | null;
+  nda_agreed_at: string | null;
   unsubscribed_at: string | null;
   platforms: Platform[];
   discord_name: string | null;

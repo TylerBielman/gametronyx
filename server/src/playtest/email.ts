@@ -228,7 +228,8 @@ export function bulkDailyLimit(db: Db): number {
 
 let sending = false;
 
-/** Send what's due: transactional mail first, then bulk mail within the last-24-hours allowance. */
+/** Send what's due: transactional mail first, then bulk mail within the last-24-hours allowance (NDA copies ahead
+ *  of the invites, so they don't wait days behind a big list). */
 export async function sendDue(
   db: Db,
   transport: Transport | null,
@@ -244,7 +245,7 @@ export async function sendDue(
       n <= 0
         ? []
         : (db
-            .prepare(`SELECT * FROM pt_outbox WHERE status = 'pending' AND bulk = ? AND send_after <= ? ORDER BY id LIMIT ?`)
+            .prepare(`SELECT * FROM pt_outbox WHERE status = 'pending' AND bulk = ? AND send_after <= ? ORDER BY kind = 'season_nda' DESC, id LIMIT ?`)
             .all(bulk, at, n) as unknown as OutboxRow[]);
     const rows = due(0, limit);
     const room = Math.min(limit - rows.length, bulkDailyLimit(db) - bulkSentLastDay(db, now()));

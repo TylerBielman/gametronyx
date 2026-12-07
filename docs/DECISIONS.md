@@ -66,6 +66,7 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 | U33 | Card Clash flow, revised | One email with **two links**: an explainer video and Pick my sessions (which signs them straight in). **No Discord welcome.** The video is an unlisted YouTube link set in admin, not hosted on Gametronyx. Replaces U31's welcome and two-email flow (Tyler, 2026-12-03) |
 | U34 | Card Clash reminders | An email **10 minutes before** each booked session, with an opt-out on the Card Clash page (Tyler, 2026-12-03) |
 | U35 | Card Clash time zones | Booking emails attach a calendar file and give times with the UTC offset; the season page names the zone it shows times in (Tyler, 2026-12-05) |
+| U36 | Card Clash NDA | Playtesters agree to a short digital NDA with **one tap**. They may say they're playtesting Card Clash, and nothing more: no screenshots, video, streaming or details. It ends at public release, or two years after they agree. It is with Tyler's numbered company (Tyler, 2026-12-07; DESIGN §17.4) |
 
 ## Agent calls (for Tyler's review)
 
@@ -140,6 +141,11 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 | A67 | The Discord invite shows on the season page once a welcome is booked, and is in every booking email and the 15-minute email | "Pick the sessions and get a Discord invitation" |
 | A68 | Unsubscribe needs one tap on its page; the mail app's one-click header unsubscribes directly | Link scanners open links; they shouldn't unsubscribe people |
 | A69 | The playtest server reuses the accounts server's Resend key: the go-live copies `RESEND_API_KEY_GTX` into a mode-600 `email.env` on the box | No paste step for Tyler; the key stays out of the repo and the image |
+| A70 | The NDA (U36) is the first step after sign-in. The server holds back the intro, the Discord invite and session booking until they agree, in emails too. The video stays open, because it's in the invite email | The intro can say how to get the game. Someone booked before the NDA existed keeps their seat and can cancel it without agreeing |
+| A71 | The whole NDA is on the page with **I agree** right under it: no checkbox, typed name or scroll box. Each yes stores the email, name, time and exact wording, and is refused if the wording changed while they read. No IP address is kept | Visible terms, a clear yes and a record of who, what and when are what courts look for; the emailed sign-in link ties the yes to the address |
+| A72 | Editing the NDA in admin applies only to people who haven't agreed yet. An empty NDA switches the step off. Agreements are kept when someone is taken off the list | A typo fix shouldn't make everyone agree again; they have still seen the game |
+| A73 | The emailed NDA copy counts as group mail, ahead of queued invites | Resend free is 100 a day (A65): copies can't use the room kept for booking emails. On a full day the copy comes the next day, and the season page always shows it |
+| A74 | The NDA names 1605168 B.C. Ltd., uses B.C. law, and asks players who aren't adults to get a parent or guardian's OK | The company named in Tyler's other games' privacy policies; there's no age check (U14) |
 
 ## Open items
 None block the design. Values Tyler supplies at setup (DESIGN §12): the Discord server ID and invite, the bot token, the Resend key, the GitHub token, and the GoDaddy DNS records.

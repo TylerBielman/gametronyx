@@ -284,6 +284,44 @@ function SeasonSettings({ season, onChanged }: { season: AdminSeason; onChanged:
   );
 }
 
+function NdaEditor({ season, onChanged }: { season: AdminSeason; onChanged: () => void }) {
+  const { token } = useAuth();
+  const { busy, note, run } = useAction();
+  const [text, setText] = useState(season.nda_text);
+  return (
+    <Panel className="mb-6">
+      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">NDA</h2>
+      <p className="mb-4 text-sm text-fg-2">
+        Players agree to this once, right after signing in and before they see the intro, the Discord invite or the
+        sessions. Changes only apply to people who haven't agreed yet; everyone else keeps the wording they agreed to.
+      </p>
+      {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
+      <TextArea
+        label="Agreement (“- ” starts a bullet; a line ending in “:” is a heading; empty for no NDA)"
+        value={text}
+        rows={14}
+        maxLength={8000}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <button
+        type="button"
+        className="btn ghost"
+        disabled={busy || text === season.nda_text}
+        onClick={() => {
+          if (!token) return;
+          if (!text.trim() && !window.confirm('Switch the NDA off? New players will go straight to the sessions.')) return;
+          void run(async () => {
+            await seasonAdmin.update(token, SLUG, { nda_text: text });
+            onChanged();
+          }, 'Saved.');
+        }}
+      >
+        Save NDA
+      </button>
+    </Panel>
+  );
+}
+
 function Roster({ slot }: { slot: AdminSlot }) {
   const { data, error } = useAdmin((t) => seasonAdmin.roster(t, SLUG, slot.id), [slot.id]);
   if (error) return <Notice tone="error">{error}</Notice>;
@@ -427,6 +465,7 @@ function People({ version, onChanged }: { version: number; onChanged: () => void
                 {m.name && <span className="text-fg-3"> · {m.name}</span>}
                 <span className="block text-fg-2">
                   {personStatus(m)}
+                  {m.nda_agreed_at ? ` · NDA agreed ${new Date(m.nda_agreed_at).toLocaleDateString()}` : m.first_signin_at ? ' · NDA not agreed' : ''}
                   {m.platforms.length ? ` · ${m.platforms.join(', ')}` : ''}
                   {m.discord_name ? ` · Discord ${m.discord_name}` : ''}
                 </span>
@@ -484,6 +523,7 @@ export default function Season() {
         <Stat n={s.people} label="On the list" />
         <Stat n={s.invited} label="Emailed" />
         <Stat n={s.signed_in} label="Signed in" />
+        <Stat n={s.nda_agreed} label="Agreed to NDA" />
         <Stat n={s.with_session} label="Booked a session" />
         <Stat n={s.unsubscribed} label="Unsubscribed" />
       </div>
@@ -496,6 +536,7 @@ export default function Season() {
         <EmailEditor key={e.kind} season={season} kind={e.kind} title={e.title} what={e.what} due={e.due(season)} onChanged={changed} />
       ))}
       <Times version={version} onChanged={changed} />
+      <NdaEditor season={season} onChanged={changed} />
       <SeasonSettings season={season} onChanged={changed} />
       <People version={version} onChanged={changed} />
     </div>

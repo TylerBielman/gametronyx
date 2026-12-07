@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import EmailLinkForm from '../components/EmailLinkForm';
 import Modal from '../components/Modal';
+import NdaText from '../components/NdaText';
 import { Notice, PageHeader, Panel, Spinner } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
@@ -245,6 +246,43 @@ function ConfirmSheet({
   );
 }
 
+/** The first thing a signed-in playtester sees: the whole NDA on the page, and one button right under it. */
+function NdaStep({ page, session, onAgreed, onStale }: { page: SeasonPage; session: string; onAgreed: (p: SeasonPage) => void; onStale: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const nda = page.nda!;
+
+  async function agree() {
+    setBusy(true);
+    setError(null);
+    try {
+      onAgreed(await playtestApi.agreeNda(session, nda.version));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save that. Try again.');
+      setBusy(false);
+      // Reworded while they were reading (409), or signed out (401): fetch the page again.
+      if (err instanceof ApiError && (err.status === 409 || err.status === 401)) onStale();
+    }
+  }
+
+  return (
+    <Panel className="mb-6">
+      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">First, a quick NDA</h2>
+      <p className="mb-4 text-sm text-fg-3">A one-minute read. Agree, then pick your sessions.</p>
+      <NdaText text={nda.text} />
+      <div className="mt-5 border-t border-line pt-5">
+        {error && <Notice tone="error">{error}</Notice>}
+        <p className="mb-4 text-sm text-fg">
+          By tapping <strong>I agree</strong>, you accept the agreement above as {page.me.email}. We'll email you a copy.
+        </p>
+        <button type="button" className="btn primary w-full" onClick={agree} disabled={busy}>
+          {busy ? 'Saving…' : 'I agree'}
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
 function SignedOut({ slug, ended }: { slug: string; ended: boolean }) {
   return (
     <div className="mx-auto max-w-lg">
@@ -259,7 +297,7 @@ function SignedOut({ slug, ended }: { slug: string; ended: boolean }) {
   );
 }
 
-/** /playtest/:slug — one playtest season (Card Clash): the required Discord welcome first, then the Discord
+/** /playtest/:slug — one playtest season (Card Clash): the NDA first (U36), then the Discord
  *  invite, how you'll play, and play sessions (DESIGN §17). Signed in by an emailed link, no account. */
 export default function PlaytestSeason() {
   const { slug = '' } = useParams();
@@ -308,6 +346,8 @@ export default function PlaytestSeason() {
   if (!page) return <Spinner label="Loading the playtest" />;
 
   const locked = page.require_welcome && !page.has_welcome;
+  const needsNda = !!page.nda && !page.nda.agreed_at;
+  const myBookings = [...page.welcome_slots, ...page.sessions].filter((s) => s.my_signup);
   const booked = page.sessions.filter((s) => s.my_signup).length;
   let step = 0;
 
@@ -337,6 +377,26 @@ export default function PlaytestSeason() {
         <Panel>
           <p className="text-fg-2">This playtest has finished. Thanks for playing!</p>
         </Panel>
+      ) : needsNda ? (
+        <>
+          <NdaStep
+            page={page}
+            session={session}
+            onStale={load}
+            onAgreed={(next) => {
+              setPage(next);
+              setDone("Thanks! You're all set to pick your sessions.");
+              window.scrollTo(0, 0);
+            }}
+          />
+          {myBookings.length > 0 && (
+            <Panel className="mb-6">
+              <h2 className="mb-3 font-display text-lg uppercase tracking-wide">Your bookings</h2>
+              <p className="mb-4 text-sm text-fg-2">These are saved. Agree above to get the Discord link.</p>
+              <SlotList slots={myBookings} locked onPick={setPicked} onCancel={cancel} empty="" />
+            </Panel>
+          )}
+        </>
       ) : (
         <>
           <p className="mb-6 text-sm text-fg-3">
@@ -394,6 +454,14 @@ export default function PlaytestSeason() {
         </>
       )}
 
+      {page.nda?.agreed_at && (
+        <details className="mb-4 text-sm text-fg-3">
+          <summary className="cursor-pointer">You agreed to the playtest NDA on {new Date(page.nda.agreed_at).toLocaleDateString()}. Read it again</summary>
+          <Panel className="mt-3">
+            <NdaText text={page.nda.text} />
+          </Panel>
+        </details>
+      )}
       <p className="text-sm text-fg-3">
         Signed in as {page.me.email}.{' '}
         <button
