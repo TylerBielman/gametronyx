@@ -16,6 +16,9 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
     isActive ? 'text-amber' : 'text-fg-inverse hover:text-amber'
   }`;
 
+// Playtest season pages (DESIGN §17): playtesters have no Gametronyx account, so "Log in" would only mislead them.
+const SEASON_PAGES = /^\/(playtest|signin|unsubscribe|im-in)(\/|$)/;
+
 export default function Layout({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
   const { pathname } = useLocation();
@@ -54,7 +57,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                   <span className="hidden truncate sm:inline">{user.username}</span>
                 </NavLink>
               </>
-            ) : status === 'anon' ? (
+            ) : status === 'anon' && !SEASON_PAGES.test(pathname) ? (
               <NavLink to="/login" className={navClass}>
                 Log in
               </NavLink>

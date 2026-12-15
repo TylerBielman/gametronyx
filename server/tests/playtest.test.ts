@@ -106,6 +106,19 @@ describe('the list', () => {
     expect(season.stats).toMatchObject({ people: 3, invite_due: 3, interested: 0 });
     expect(season).toMatchObject({ invite_button: 'Pick my sessions', require_welcome: false, video_url: null });
   });
+
+  it('still sends the playtest email to people added as having said yes, greeting them by first name', async () => {
+    // The old "already said yes" box left them waiting for a sign-in email admin no longer sends (U33).
+    await addPeople('Sam Lee <sam@example.test>', true);
+    await addPeople('Ana María Ruiz <ana@example.test>\nbo@example.test');
+    expect((await call('GET', A, 'tyler')).json().stats).toMatchObject({ invite_due: 3 });
+    expect((await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 3 })).json().queued).toBe(3);
+    expect(outbox('season_invite').map((r) => [r.to_email, r.text.split('\n')[0]])).toEqual([
+      ['sam@example.test', 'Hi Sam,'],
+      ['ana@example.test', 'Hi Ana,'],
+      ['bo@example.test', 'Hi,'],
+    ]);
+  });
 });
 
 describe('the invite email', () => {

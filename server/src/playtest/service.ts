@@ -231,7 +231,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
 
   function due(s: SeasonRow, kind: EmailKind): PersonRow[] {
     const where =
-      kind === 'invite' ? 'invite_sent_at IS NULL AND interested_at IS NULL' : 'interested_at IS NOT NULL AND signin_sent_at IS NULL';
+      kind === 'invite' ? 'invite_sent_at IS NULL AND signin_sent_at IS NULL' : 'interested_at IS NOT NULL AND signin_sent_at IS NULL';
     return db
       .prepare(`SELECT * FROM pt_people WHERE season = ? AND unsubscribed_at IS NULL AND ${where} ORDER BY id`)
       .all(s.slug) as unknown as PersonRow[];

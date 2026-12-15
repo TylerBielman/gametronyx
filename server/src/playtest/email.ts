@@ -104,7 +104,17 @@ export function buttonHtml(
   );
 }
 
-export const greeting = (name: string | null | undefined) => (name ? `Hi ${name},` : 'Hi,');
+/** "Hi Sam," from "Sam Lee" (or "Lee, Sam"): emails greet people by first name. */
+export function firstName(name: string | null | undefined): string {
+  const text = (name ?? '').trim();
+  const given = text.includes(',') ? text.slice(text.indexOf(',') + 1) : text;
+  return given.trim().split(/\s+/)[0] ?? '';
+}
+
+export const greeting = (name: string | null | undefined) => {
+  const first = firstName(name);
+  return first ? `Hi ${first},` : 'Hi,';
+};
 
 export interface GroupMailInput {
   to: string;
