@@ -21,6 +21,7 @@ const accounts: Accounts = {
 let db: Db;
 let clock: number;
 let app: ReturnType<typeof buildApp>;
+let playtest: ReturnType<typeof playtestService>;
 const now = () => new Date(clock);
 const S = '/api/playtest';
 const A = `${S}/admin/seasons/card-clash`;
@@ -28,7 +29,7 @@ const A = `${S}/admin/seasons/card-clash`;
 beforeEach(() => {
   clock = Date.UTC(2026, 11, 5, 12);
   db = openDb(':memory:', () => now().toISOString());
-  const playtest = playtestService(db, { site: 'https://gametronyx.com', api: 'https://scores.gametronyx.com' }, now);
+  playtest = playtestService(db, { site: 'https://gametronyx.com', api: 'https://scores.gametronyx.com' }, now);
   app = buildApp({ db, accounts, corsOrigins: ['https://gametronyx.com'], now, playtest });
 });
 afterEach(async () => {
@@ -414,6 +415,100 @@ describe('booking', () => {
     expect((await call('DELETE', `${A}/slots/${w}`, 'tyler')).statusCode).toBe(200);
     expect(outbox('season_notice').at(-1)!.subject).toMatch(/^Cancelled:/);
     expect((await call('GET', `${S}/me`, session)).json()).toMatchObject({ has_welcome: false, welcome_slots: [] });
+  });
+});
+
+describe('getting the build (U37)', () => {
+  const builds = { builds_on: true, android_url: 'https://example.test/cc.apk', pc_url: 'https://example.test/cc-pc.zip' };
+  const tick = () => {
+    playtest.queueBuilds();
+    playtest.queueTestflight();
+  };
+
+  it('sends one build email 10 minutes after the first booking, with sections for the platforms they picked', async () => {
+    await call('PATCH', A, 'tyler', builds);
+    const [one, two] = [await slot('session', 72), await slot('session', 96)];
+    const session = await signIn('a@example.test');
+    await call('PUT', `${S}/me`, session, { platforms: ['iphone', 'pc'] });
+    await call('POST', `${S}/slots/${one}/book`, session);
+    await call('POST', `${S}/slots/${two}/book`, session);
+    tick();
+    expect(outbox('season_builds')).toHaveLength(0);
+    clock += 10 * 60_000;
+    tick();
+    tick();
+    const [mail] = outbox('season_builds');
+    expect(outbox('season_builds')).toHaveLength(1);
+    expect(mail.bulk).toBe(1);
+    expect(mail.text).toContain('== iPhone (TestFlight) ==');
+    expect(mail.text).toContain('install TestFlight from the App Store');
+    expect(mail.text).toContain('Your TestFlight invite goes to a@example.test');
+    expect(mail.text).toContain('Download for PC: https://example.test/cc-pc.zip');
+    expect(mail.text).not.toContain('Android');
+    expect(mail.html).toContain('tap Accept, then Install');
+    const page = (await call('GET', `${S}/me`, session)).json();
+    expect(page.builds.ready).toBe(true);
+    expect(page.builds.sections.map((x: { title: string }) => x.title)).toEqual(['iPhone (TestFlight)', 'PC']);
+  });
+
+  it('waits while the build email is off, then catches up everyone booked; nobody unbooked or without the NDA', async () => {
+    const play = await slot('session', 72);
+    const booked = await signIn('a@example.test');
+    await call('POST', `${S}/slots/${play}/book`, booked);
+    await signIn('b@example.test');
+    expect((await call('GET', `${S}/me`, booked)).json().builds).toEqual({ ready: false, sections: [] });
+    clock += 60 * 60_000;
+    tick();
+    expect(outbox('season_builds')).toHaveLength(0);
+    await call('PATCH', A, 'tyler', builds);
+    tick();
+    expect(outbox('season_builds').map((r) => r.to_email)).toEqual(['a@example.test']);
+    // No platform picked: all three, and iPhone players are told to tick iPhone.
+    expect(outbox('season_builds')[0].text).toContain('Tick iPhone on the season page');
+    expect(outbox('season_builds')[0].text).toContain('Get it for Android: https://example.test/cc.apk');
+  });
+
+  it("emails the engineer new iPhone players once a day with a TestFlight CSV, and a changed address goes on the next list", async () => {
+    await call('PATCH', A, 'tyler', { testflight_engineer: 'eng@example.test' });
+    const play = await slot('session', 72);
+    await addPeople('Riley Q <riley@example.test>', true);
+    const riley = await signIn('riley@example.test');
+    await call('PUT', `${S}/me`, riley, { platforms: ['iphone'] });
+    tick();
+    expect(outbox('season_testflight')).toHaveLength(0); // not booked yet
+    await call('POST', `${S}/slots/${play}/book`, riley);
+    tick();
+    const [first] = outbox('season_testflight');
+    expect(first.to_email).toBe('eng@example.test');
+    expect(first.text).toContain('Riley Q <riley@example.test>');
+    const csv = JSON.parse((db.prepare('SELECT attachments FROM pt_outbox WHERE id = ?').get(first.id) as { attachments: string }).attachments);
+    expect(Buffer.from(csv[0].content, 'base64').toString()).toBe('Riley,Q,riley@example.test\r\n');
+
+    const sam = await signIn('sam@example.test');
+    await call('PUT', `${S}/me`, sam, { platforms: ['iphone'] });
+    await call('POST', `${S}/slots/${play}/book`, sam);
+    await call('PUT', `${S}/me`, riley, { testflight_to: 'riley.apple@example.test' });
+    tick();
+    expect(outbox('season_testflight')).toHaveLength(1); // at most once a day
+    expect((await call('GET', `${A}/testflight`, 'tyler')).json().map((r: { listed_at: string | null }) => !!r.listed_at)).toEqual([false, false]); // Riley's new address and Sam are both due
+    clock += 24 * 3_600_000;
+    tick();
+    const second = outbox('season_testflight')[1];
+    expect(second.text).toContain('<riley.apple@example.test>');
+    expect(second.text).toContain('<sam@example.test>');
+    expect((await call('POST', `${A}/testflight/send`, 'tyler')).statusCode).toBe(400); // nobody new
+  });
+
+  it('checks the settings, and admin can preview and test the build email', async () => {
+    expect((await call('PATCH', A, 'tyler', { android_url: 'http://insecure.test' })).statusCode).toBe(400);
+    expect((await call('PATCH', A, 'tyler', { testflight_engineer: 'nope' })).statusCode).toBe(400);
+    expect((await call('PUT', `${S}/me`, await signIn('a@example.test'), { testflight_to: 'nope' })).statusCode).toBe(400);
+    expect((await call('PATCH', A, 'ada', builds)).statusCode).toBe(403);
+    const preview = (await call('GET', `${A}/preview/builds`, 'tyler')).json();
+    expect(preview.subject).toBe('Card Clash: how to get the game');
+    expect(preview.html).toContain('iPhone (TestFlight)');
+    expect((await call('POST', `${A}/test/builds`, 'tyler', { to: 'tyler@example.test' })).statusCode).toBe(200);
+    expect(outbox('season_builds_test')[0].subject).toBe('[Test] Card Clash: how to get the game');
   });
 });
 

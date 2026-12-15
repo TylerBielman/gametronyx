@@ -322,6 +322,233 @@ function NdaEditor({ season, onChanged }: { season: AdminSeason; onChanged: () =
   );
 }
 
+function BuildsEditor({ season, onChanged }: { season: AdminSeason; onChanged: () => void }) {
+  const { token, user } = useAuth();
+  const { busy, note, run } = useAction();
+  const initial = {
+    build_subject: season.build_subject,
+    build_heading: season.build_heading,
+    build_body: season.build_body,
+    ios_note: season.ios_note,
+    android_url: season.android_url ?? '',
+    android_note: season.android_note,
+    pc_url: season.pc_url ?? '',
+    pc_note: season.pc_note,
+  };
+  const [f, setF] = useState(initial);
+  const [testTo, setTestTo] = useState(user?.email ?? '');
+  const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null);
+  const dirty = (Object.keys(initial) as (keyof typeof initial)[]).some((k) => f[k] !== initial[k]);
+  const on = !!season.builds_on;
+  const set = (k: keyof typeof initial) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+
+  async function save() {
+    if (!token) return;
+    await seasonAdmin.update(token, SLUG, { ...f, android_url: f.android_url.trim() || null, pc_url: f.pc_url.trim() || null });
+    onChanged();
+  }
+
+  return (
+    <Panel className="mb-6">
+      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Build email</h2>
+      <p className="mb-4 text-sm text-fg-2">
+        How players get the game. Once it's on, each player gets it 10 minutes after their first booking, with a section for
+        each platform they picked (all three if they picked none). The same steps show on their season page. iPhone players
+        get the TestFlight steps; their addresses go to your engineer (below).
+      </p>
+      {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
+      <div className={`mb-4 rounded-lg border p-3 ${on ? 'border-line bg-field' : 'border-line bg-paper'}`}>
+        <p className="mb-2 text-sm">
+          <strong>{on ? 'On' : 'Off'}</strong>
+          {on
+            ? ` · ${people(season.stats.builds_sent)} emailed so far.`
+            : ' · Nobody gets it yet. When you switch it on, everyone already booked gets it within a minute.'}
+        </p>
+        <button
+          type="button"
+          className={`btn ${on ? 'ghost' : 'primary'}`}
+          disabled={busy}
+          onClick={() => {
+            if (!token) return;
+            if (!on && !window.confirm(`Switch the build email on? Everyone booked (${people(season.stats.with_session)}) gets it now.`)) return;
+            void run(async () => {
+              if (dirty) await save();
+              await seasonAdmin.update(token, SLUG, { builds_on: !on });
+              onChanged();
+            }, on ? 'Switched off. Nobody new gets it until you switch it back on.' : 'Switched on.');
+          }}
+        >
+          {on ? 'Switch off' : 'Switch on'}
+        </button>
+      </div>
+      <Field label="Subject" value={f.build_subject} maxLength={150} onChange={set('build_subject')} />
+      <Field label="Heading" value={f.build_heading} maxLength={150} onChange={set('build_heading')} />
+      <TextArea label="Message (“Hi Name,” is added for you)" value={f.build_body} rows={3} maxLength={3000} onChange={set('build_body')} />
+      <TextArea label="iPhone: TestFlight steps" value={f.ios_note} rows={12} maxLength={3000} onChange={set('ios_note')} />
+      <Field
+        label="Android link"
+        hint="A Google Play testing link or a download. Empty: Android players are told it's coming."
+        placeholder="https://…"
+        value={f.android_url}
+        onChange={set('android_url')}
+      />
+      <TextArea label="Android steps" value={f.android_note} rows={3} maxLength={1500} onChange={set('android_note')} />
+      <Field
+        label="PC link"
+        hint="A download link. Empty: PC players are told it's coming."
+        placeholder="https://…"
+        value={f.pc_url}
+        onChange={set('pc_url')}
+      />
+      <TextArea label="PC steps" value={f.pc_note} rows={3} maxLength={1500} onChange={set('pc_note')} />
+      <div className="mb-4 flex flex-wrap gap-2">
+        <button type="button" className="btn ghost" disabled={busy || !dirty} onClick={() => run(save, 'Saved.')}>
+          Save
+        </button>
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={busy}
+          onClick={() =>
+            token &&
+            run(async () => {
+              if (dirty) await save();
+              setPreview(await seasonAdmin.preview(token, SLUG, 'builds'));
+            })
+          }
+        >
+          Preview
+        </button>
+      </div>
+      {preview && (
+        <div className="mb-4">
+          <p className="mb-2 text-sm text-fg-2">
+            <strong>Subject:</strong> {preview.subject} <span className="text-fg-3">(shown with all three platforms)</span>
+          </p>
+          <iframe title="Build email preview" srcDoc={preview.html} sandbox="" className="h-[560px] w-full rounded-lg border border-line bg-white" />
+        </div>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!token) return;
+          void run(async () => {
+            if (dirty) await save();
+            await seasonAdmin.test(token, SLUG, 'builds', testTo.trim());
+          }, `Test sent to ${testTo.trim()}. It can take a minute.`);
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <Field label="Send a test to" type="email" value={testTo} onChange={(e) => setTestTo(e.target.value)} required />
+        </div>
+        <button type="submit" className="btn gold mb-4" disabled={busy || !testTo.trim()}>
+          Send test
+        </button>
+      </form>
+    </Panel>
+  );
+}
+
+const csvCell = (c: string) => (/[",\r\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
+
+function Testflight({ season, version, onChanged }: { season: AdminSeason; version: number; onChanged: () => void }) {
+  const { data, reload, token } = useAdmin((t) => seasonAdmin.testflight(t, SLUG), [version]);
+  const { busy, note, run } = useAction();
+  const [engineer, setEngineer] = useState(season.testflight_engineer ?? '');
+  const ready = (data ?? []).filter((r) => r.booked && r.nda_agreed && r.testflight_to);
+  const due = season.stats.testflight_due;
+
+  function download() {
+    // App Store Connect's tester import: first name, last name, email; no header.
+    const csv = ready
+      .map((r) => {
+        const [first = '', ...rest] = (r.name ?? '').split(/\s+/).filter(Boolean);
+        return [first, rest.join(' '), r.testflight_to ?? ''].map(csvCell).join(',');
+      })
+      .join('\r\n');
+    const url = URL.createObjectURL(new Blob([`${csv}\r\n`], { type: 'text/csv' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${SLUG}-testflight-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <Panel className="mb-6">
+      <h2 className="mb-1 font-display text-lg uppercase tracking-wide">iPhone · TestFlight</h2>
+      <p className="mb-4 text-sm text-fg-2">
+        iPhone players give the address for their TestFlight invite on the season page. Once they've booked, your engineer
+        gets them by email, at most once a day, with a CSV to import in App Store Connect (TestFlight → external group →
+        Testers → + → Import from CSV). Apple then emails each player the invite.
+      </p>
+      {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
+      <form
+        className="mb-4 flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!token) return;
+          void run(async () => {
+            await seasonAdmin.update(token, SLUG, { testflight_engineer: engineer.trim() || null });
+            onChanged();
+          }, engineer.trim() ? `Saved. New iPhone players go to ${engineer.trim()}.` : 'Saved. Nobody gets the daily list.');
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <Field label="Engineer's email" type="email" value={engineer} onChange={(e) => setEngineer(e.target.value)} />
+        </div>
+        <button type="submit" className="btn ghost mb-4" disabled={busy || engineer.trim() === (season.testflight_engineer ?? '')}>
+          Save
+        </button>
+      </form>
+      <div className="mb-4 flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="btn gold"
+          disabled={busy || due === 0 || !season.testflight_engineer}
+          onClick={() =>
+            token &&
+            run(async () => {
+              await seasonAdmin.sendTestflight(token, SLUG);
+              reload();
+              onChanged();
+            }, `Sent ${people(due)} to ${season.testflight_engineer}.`)
+          }
+        >
+          {due === 0 ? 'Nobody new for the engineer' : `Send ${people(due)} to the engineer now`}
+        </button>
+        <button type="button" className="btn ghost" disabled={ready.length === 0} onClick={download}>
+          Download CSV ({ready.length})
+        </button>
+      </div>
+      {data === null ? (
+        <Spinner />
+      ) : data.length === 0 ? (
+        <p className="text-sm text-fg-3">Nobody has picked iPhone yet.</p>
+      ) : (
+        <ul className="divide-y divide-line rounded-lg border border-line bg-paper">
+          {data.map((r) => (
+            <li key={r.id} className="px-3 py-2 text-sm">
+              <strong className="break-all">{r.testflight_to ?? r.email}</strong>
+              {r.name && <span className="text-fg-3"> · {r.name}</span>}
+              <span className="block text-fg-2">
+                {!r.nda_agreed
+                  ? 'NDA not agreed'
+                  : !r.booked
+                    ? 'not booked yet'
+                    : r.listed_at
+                      ? `sent to engineer ${new Date(r.listed_at).toLocaleDateString()}`
+                      : 'waiting for the next list'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
 function Roster({ slot }: { slot: AdminSlot }) {
   const { data, error } = useAdmin((t) => seasonAdmin.roster(t, SLUG, slot.id), [slot.id]);
   if (error) return <Notice tone="error">{error}</Notice>;
@@ -468,6 +695,7 @@ function People({ version, onChanged }: { version: number; onChanged: () => void
                   {m.nda_agreed_at ? ` · NDA agreed ${new Date(m.nda_agreed_at).toLocaleDateString()}` : m.first_signin_at ? ' · NDA not agreed' : ''}
                   {m.platforms.length ? ` · ${m.platforms.join(', ')}` : ''}
                   {m.discord_name ? ` · Discord ${m.discord_name}` : ''}
+                  {m.build_sent_at ? ' · build emailed' : ''}
                 </span>
               </span>
               <button
@@ -525,6 +753,7 @@ export default function Season() {
         <Stat n={s.signed_in} label="Signed in" />
         <Stat n={s.nda_agreed} label="Agreed to NDA" />
         <Stat n={s.with_session} label="Booked a session" />
+        <Stat n={s.builds_sent} label="Got the build email" />
         <Stat n={s.unsubscribed} label="Unsubscribed" />
       </div>
       <p className="mb-6 text-sm text-fg-3">
@@ -536,6 +765,8 @@ export default function Season() {
         <EmailEditor key={e.kind} season={season} kind={e.kind} title={e.title} what={e.what} due={e.due(season)} onChanged={changed} />
       ))}
       <Times version={version} onChanged={changed} />
+      <BuildsEditor season={season} onChanged={changed} />
+      <Testflight season={season} version={version} onChanged={changed} />
       <NdaEditor season={season} onChanged={changed} />
       <SeasonSettings season={season} onChanged={changed} />
       <People version={version} onChanged={changed} />

@@ -160,6 +160,67 @@ export function noticeMail(to: string, subject: string, name: string | null, lin
   return { to, subject, text: `${greeting(name)}\n\n${lines.filter(Boolean).join('\n\n')}${SIGNATURE}`, attachments };
 }
 
+export interface BuildSection {
+  title: string;
+  /** Paragraphs (blank line between); a line break inside one is kept, for numbered steps. */
+  body: string;
+  button?: SecondaryLink | null;
+  /** One extra line under the body, e.g. where the TestFlight invite goes. */
+  extra?: string;
+}
+
+/** The build email (U37): Tyler's intro, then one section per platform with its own button and steps. */
+export function buildMail(m: {
+  to: string;
+  name: string | null;
+  subject: string;
+  heading: string;
+  body: string;
+  sections: BuildSection[];
+  pageUrl: string;
+}): Mail {
+  const p = (text: string, style = 'margin:0 0 12px;font-size:16px;line-height:1.5;color:#262521') =>
+    `<p style="${style}">${escape(text).replace(/\n/g, '<br>')}</p>`;
+  const sectionHtml = (s: BuildSection) =>
+    '<div style="margin:0 0 20px;padding:16px;border:1px solid #a9a18b;border-radius:8px;background:#e6e0cf">' +
+    `<h2 style="margin:0 0 10px;font-size:19px;color:#262521">${escape(s.title)}</h2>` +
+    (s.button
+      ? '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 14px"><tr><td align="center" bgcolor="#bf3a1b" style="border-radius:8px">' +
+        `<a href="${escape(s.button.url)}" style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:8px">${escape(s.button.label)}</a></td></tr></table>`
+      : '') +
+    paragraphs(s.body).map((x) => p(x, 'margin:0 0 10px;font-size:15px;line-height:1.5;color:#262521')).join('') +
+    (s.extra ? p(s.extra, 'margin:0;font-size:15px;line-height:1.5;color:#262521;font-weight:bold') : '') +
+    '</div>';
+  const footer = [
+    "Please keep these links and the game to yourself: they're covered by the playtest NDA.",
+    `Your sessions and these steps are always on the season page: ${m.pageUrl}`,
+  ];
+  const html =
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>' +
+    '<body style="margin:0;padding:0;background:#e6e0cf">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#e6e0cf"><tr><td align="center" style="padding:24px 12px">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#f1ecdf;border:1px solid #a9a18b;border-radius:10px">' +
+    '<tr><td style="padding:28px 24px 12px;font-family:Arial,Helvetica,sans-serif">' +
+    '<p style="margin:0 0 18px;font-size:12px;letter-spacing:2px;color:#57524a">GAMETRONYX</p>' +
+    `<h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#262521">${escape(m.heading)}</h1>` +
+    [greeting(m.name), ...paragraphs(m.body)].map((x) => p(x, 'margin:0 0 16px;font-size:16px;line-height:1.5;color:#262521')).join('') +
+    m.sections.map(sectionHtml).join('') +
+    `<p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#57524a">${escape(footer[0])}</p>` +
+    `<p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#57524a">Your sessions and these steps are always on <a href="${escape(m.pageUrl)}" style="color:#57524a">the season page</a>.</p>` +
+    '</td></tr></table></td></tr></table></body></html>';
+  const text =
+    `${greeting(m.name)}\n\n${m.body.trim()}\n\n` +
+    m.sections
+      .map((s) => [`== ${s.title} ==`, s.button ? `${s.button.label}: ${s.button.url}` : '', s.body.trim(), s.extra ?? ''].filter(Boolean).join('\n\n'))
+      .join('\n\n') +
+    `\n\n${footer.join('\n')}${SIGNATURE}`;
+  return { to: m.to, subject: m.subject, text, html };
+}
+
+/** One CSV row, quoted where needed. */
+export const csvRow = (cells: (string | null | undefined)[]) =>
+  cells.map((c) => (/[",\r\n]/.test(c ?? '') ? `"${(c ?? '').replace(/"/g, '""')}"` : (c ?? ''))).join(',');
+
 /** "UTC−7", "UTC+1", "UTC+5:30" for a zone at a moment. */
 export function utcOffset(at: Date, timeZone: string): string {
   const part = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' })
@@ -228,8 +289,8 @@ export function bulkDailyLimit(db: Db): number {
 
 let sending = false;
 
-/** Send what's due: transactional mail first, then bulk mail within the last-24-hours allowance (NDA copies ahead
- *  of the invites, so they don't wait days behind a big list). */
+/** Send what's due: transactional mail first, then bulk mail within the last-24-hours allowance (NDA copies and
+ *  build emails ahead of the invites, so they don't wait days behind a big list). */
 export async function sendDue(
   db: Db,
   transport: Transport | null,
@@ -245,7 +306,7 @@ export async function sendDue(
       n <= 0
         ? []
         : (db
-            .prepare(`SELECT * FROM pt_outbox WHERE status = 'pending' AND bulk = ? AND send_after <= ? ORDER BY kind = 'season_nda' DESC, id LIMIT ?`)
+            .prepare(`SELECT * FROM pt_outbox WHERE status = 'pending' AND bulk = ? AND send_after <= ? ORDER BY kind IN ('season_nda', 'season_builds') DESC, id LIMIT ?`)
             .all(bulk, at, n) as unknown as OutboxRow[]);
     const rows = due(0, limit);
     const room = Math.min(limit - rows.length, bulkDailyLimit(db) - bulkSentLastDay(db, now()));

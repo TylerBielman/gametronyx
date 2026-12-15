@@ -9,6 +9,7 @@ import {
   loadSession,
   playtestApi,
   saveSession,
+  type BuildSection,
   type Platform,
   type SeasonPage,
   type SeasonSlot,
@@ -95,15 +96,18 @@ function SlotList({
 function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: string; onSaved: (p: SeasonPage) => void }) {
   const [platforms, setPlatforms] = useState<Platform[]>(page.me.platforms);
   const [discord, setDiscord] = useState(page.me.discord_name ?? '');
+  const [tfTo, setTfTo] = useState(page.me.testflight_to ?? page.me.email);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function save(next: { platforms?: Platform[]; discord_name?: string | null; reminders?: boolean }) {
+  async function save(next: { platforms?: Platform[]; discord_name?: string | null; reminders?: boolean; testflight_to?: string }) {
     setBusy(true);
     setError(null);
     try {
-      onSaved(await playtestApi.saveMe(session, next));
+      const saved = await playtestApi.saveMe(session, next);
+      onSaved(saved);
+      if (saved.me.testflight_to) setTfTo(saved.me.testflight_to);
       setSaved(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not save.');
@@ -140,6 +144,45 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
           })}
         </div>
       </fieldset>
+      {platforms.includes('iphone') && (
+        <form
+          className="mb-4 rounded-lg border border-line bg-field p-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save({ testflight_to: tfTo.trim() });
+          }}
+        >
+          <label htmlFor="testflight-to" className="mb-2 block font-display text-xs uppercase tracking-widest text-fg-2">
+            Email for your TestFlight invite
+          </label>
+          <p className="mb-2 text-sm text-fg-2">
+            The iPhone version comes through Apple's TestFlight app. We add this address as a tester and Apple emails you an
+            invite here, usually within a day.
+          </p>
+          <div className="flex flex-wrap items-end gap-2">
+            <input
+              id="testflight-to"
+              type="email"
+              className="field-input min-w-0 flex-1"
+              value={tfTo}
+              maxLength={254}
+              autoCapitalize="none"
+              spellCheck={false}
+              onChange={(e) => {
+                setTfTo(e.target.value);
+                setSaved(false);
+              }}
+              required
+            />
+            <button type="submit" className="btn ghost" disabled={busy || tfTo.trim() === (page.me.testflight_to ?? '')}>
+              Save
+            </button>
+          </div>
+          {page.me.testflight_listed && (
+            <p className="mt-2 text-sm text-ok">Sent to the team. Watch for an email from TestFlight.</p>
+          )}
+        </form>
+      )}
       <form
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
@@ -183,6 +226,28 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
           Saved.
         </p>
       )}
+    </div>
+  );
+}
+
+function BuildCard({ section }: { section: BuildSection }) {
+  return (
+    <div className="rounded-lg border border-line bg-field p-4">
+      <h3 className="mb-3 font-display text-base uppercase tracking-wide">{section.title}</h3>
+      {section.button && (
+        <a href={section.button.url} target="_blank" rel="noreferrer" className="btn primary mb-3 w-full no-underline sm:w-auto">
+          {section.button.label} ↗
+        </a>
+      )}
+      {section.body
+        .split(/\n\s*\n/)
+        .filter((p) => p.trim())
+        .map((p, i) => (
+          <p key={i} className="mb-2 whitespace-pre-line text-sm text-fg-2">
+            {p.trim()}
+          </p>
+        ))}
+      {section.extra && <p className="text-sm font-semibold text-fg">{section.extra}</p>}
     </div>
   );
 }
@@ -451,6 +516,24 @@ export default function PlaytestSeason() {
               empty="Sessions are coming soon. Check back shortly."
             />
           </Panel>
+
+          {page.builds && (
+            <Panel className="mb-6">
+              <StepHead n={++step} title="Get the game" />
+              {page.builds.ready ? (
+                <>
+                  <p className="mb-4 text-sm text-fg-2">Install it before your first session. Please keep the game and these links to yourself (the NDA).</p>
+                  <div className="space-y-3">
+                    {page.builds.sections.map((section) => (
+                      <BuildCard key={section.title} section={section} />
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-fg-2">We'll email you how to get the game before the playtest starts, and it'll be here too.</p>
+              )}
+            </Panel>
+          )}
         </>
       )}
 

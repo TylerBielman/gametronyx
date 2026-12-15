@@ -67,6 +67,7 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 | U34 | Card Clash reminders | An email **10 minutes before** each booked session, with an opt-out on the Card Clash page (Tyler, 2026-12-03) |
 | U35 | Card Clash time zones | Booking emails attach a calendar file and give times with the UTC offset; the season page names the zone it shows times in (Tyler, 2026-12-05) |
 | U36 | Card Clash NDA | Playtesters agree to a short digital NDA with **one tap**. They may say they're playtesting Card Clash, and nothing more: no screenshots, video, streaming or details. It ends at public release, or two years after they agree. It is with Tyler's numbered company (Tyler, 2026-12-07; DESIGN §17.4) |
+| U37 | Card Clash builds | After someone books, a follow-up email tells them how to get the game, for each platform they picked. **No TestFlight public link**: iPhone players give an address for their TestFlight invite, and Tyler's engineer gets a daily email listing new ones to add. Android and PC are links Tyler sets in admin. The email carries full TestFlight install steps (Tyler, 2026-12-15; DESIGN §17.5) |
 
 ## Agent calls (for Tyler's review)
 
@@ -146,6 +147,10 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 | A72 | Editing the NDA in admin applies only to people who haven't agreed yet. An empty NDA switches the step off. Agreements are kept when someone is taken off the list | A typo fix shouldn't make everyone agree again; they have still seen the game |
 | A73 | The emailed NDA copy counts as group mail, ahead of queued invites | Resend free is 100 a day (A65): copies can't use the room kept for booking emails. On a full day the copy comes the next day, and the season page always shows it |
 | A74 | The NDA names 1605168 B.C. Ltd., uses B.C. law, and asks players who aren't adults to get a parent or guardian's OK | The company named in Tyler's other games' privacy policies; there's no age check (U14) |
+| A75 | The build email goes **10 minutes after a player's first booking** (confirmed or waitlisted), once, and only while **Admin → Card Clash → Build email** is on (off by default). Switching it on catches up everyone already booked. Someone who hasn't agreed to the NDA waits until they do. It is sent to unsubscribed people too, like booking emails | Gives people time to tick their platforms; the switch stops a half-filled email (no Android link yet) going out |
+| A76 | The build email is group mail, sent ahead of invites alongside NDA copies | Switching it on with many people booked can't use up Resend's 100 a day (A65) |
+| A77 | Sections follow the platforms they ticked, or all three if none. A platform with no link says "not ready yet, it'll be on the season page". The same sections show on the season page under **Get the game** once they've agreed and booked | One place to look again; no second email when a link is added later |
+| A78 | iPhone: ticking iPhone fills the TestFlight address with their list address, editable. The engineer email goes at most once every 24 hours, only with new people (booked, NDA agreed), as a list plus a CSV with **no header: first name, last name, email** (the format fastlane `pilot import` uses; App Store Connect's docs don't spell one out). A changed address goes on the next list. Admin can download the CSV or send the new ones now | Tyler: "collect everyone who wants an iPhone link and my engineer adds them" |
 
 ## Open items
 None block the design. Values Tyler supplies at setup (DESIGN §12): the Discord server ID and invite, the bot token, the Resend key, the GitHub token, and the GoDaddy DNS records.
