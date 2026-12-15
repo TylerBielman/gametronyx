@@ -3,7 +3,10 @@
 // each person on a season's list signs in with emailed links, and their session is a random token stored hashed.
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db.js';
-import { enqueue, groupMail, icsEvent, noticeMail, signinLinkMail, bulkSentLastDay, utcOffset, type Mail } from './email.js';
+import {
+  buildMail, bulkSentLastDay, csvRow, enqueue, groupMail, icsEvent, noticeMail, signinLinkMail, utcOffset,
+  type BuildSection, type Mail,
+} from './email.js';
 
 export class PlaytestError extends Error {
   constructor(
@@ -38,6 +41,20 @@ export interface SeasonRow {
   video_label: string;
   /** What playtesters agree to before anything else; empty for no NDA. */
   nda_text: string;
+  /** 1: the build email goes out after each person's first booking (U37). */
+  builds_on: number;
+  build_subject: string;
+  build_heading: string;
+  build_body: string;
+  /** TestFlight steps for iPhone players. */
+  ios_note: string;
+  android_url: string | null;
+  android_note: string;
+  pc_url: string | null;
+  pc_note: string;
+  /** Who adds iPhone players to TestFlight; gets a daily list. */
+  testflight_engineer: string | null;
+  testflight_sent_at: string | null;
   created_at: string;
 }
 
@@ -58,6 +75,11 @@ export interface PersonRow {
   timezone: string | null;
   /** 1: email a reminder 10 minutes before each booked session. */
   reminders: number;
+  /** Where Apple sends their TestFlight invite (iPhone players). */
+  testflight_to: string | null;
+  /** When they were last on a list sent to the engineer; cleared when the address changes. */
+  testflight_listed_at: string | null;
+  build_sent_at: string | null;
   created_at: string;
 }
 
@@ -90,6 +112,12 @@ export const EMAIL_KINDS: EmailKind[] = ['invite', 'signin'];
 export const PLATFORMS = ['iphone', 'android', 'pc'] as const;
 /** The reminder goes this long before a session (Tyler, 2026-12-03). */
 export const REMINDER_MINUTES = 10;
+/** The build email waits this long after a first booking, so people can tick their platforms first (A75). */
+export const BUILD_DELAY_MINUTES = 10;
+/** The engineer's TestFlight list goes at most this often. */
+const TESTFLIGHT_EVERY = 86_400_000;
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 const DAY = 86_400_000;
 export const TTL = {
@@ -373,6 +401,84 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     return slot;
   }
 
+  // --- getting the build (U37) --------------------------------------------------------------------------------
+
+  /** One section per platform they picked (all three if none): Android and PC are links, iPhone is TestFlight. */
+  function buildSections(s: SeasonRow, chosen: string[], testflightTo: string | null, onPage = false): BuildSection[] {
+    const where = onPage ? 'above' : 'on the season page';
+    const show = chosen.length ? PLATFORMS.filter((x) => chosen.includes(x)) : [...PLATFORMS];
+    const notReady = (what: string) => `The ${what} version isn't ready yet. It'll be ${onPage ? 'here' : 'on the season page'} as soon as it is.`;
+    return show.map((platform) => {
+      if (platform === 'iphone')
+        return {
+          title: 'iPhone (TestFlight)',
+          body: s.ios_note,
+          extra:
+            chosen.includes('iphone') && testflightTo
+              ? `Your TestFlight invite goes to ${testflightTo}. Wrong address? Change it ${where}.`
+              : `On iPhone? Tick iPhone ${where} and check the address for your TestFlight invite, so we can add you.`,
+        };
+      if (platform === 'android')
+        return s.android_url
+          ? { title: 'Android', button: { label: 'Get it for Android', url: s.android_url }, body: s.android_note }
+          : { title: 'Android', body: notReady('Android') };
+      return s.pc_url
+        ? { title: 'PC', button: { label: 'Download for PC', url: s.pc_url }, body: s.pc_note }
+        : { title: 'PC', body: notReady('PC') };
+    });
+  }
+
+  function buildMailFor(s: SeasonRow, p: PersonRow): Mail {
+    return buildMail({
+      to: p.email, name: p.name, subject: s.build_subject, heading: s.build_heading, body: s.build_body,
+      sections: buildSections(s, splitPlatforms(p.platforms), p.testflight_to),
+      pageUrl: `${urls.site}/playtest/${s.slug}`,
+    });
+  }
+
+  /** iPhone players the engineer hasn't been sent yet: booked, agreed to the NDA, with an address for the invite. */
+  function testflightDue(s: SeasonRow): PersonRow[] {
+    return (
+      db
+        .prepare(
+          `SELECT * FROM pt_people WHERE season = ? AND testflight_to IS NOT NULL AND testflight_listed_at IS NULL
+             AND (',' || platforms || ',') LIKE '%,iphone,%' ORDER BY id`,
+        )
+        .all(s.slug) as unknown as PersonRow[]
+    ).filter((p) => liveSessionCount(p.id) > 0 && !needsNda(s, p));
+  }
+
+  /** The engineer's email: the new iPhone players, listed and as a CSV for App Store Connect's tester import. */
+  function sendTestflightList(s: SeasonRow, people: PersonRow[]) {
+    const day = iso().slice(0, 10);
+    const csv = people
+      .map((p) => {
+        const [first = '', ...rest] = (p.name ?? '').split(/\s+/).filter(Boolean);
+        return csvRow([first, rest.join(' '), p.testflight_to]);
+      })
+      .join('\r\n');
+    const n = people.length === 1 ? '1 new iPhone tester' : `${people.length} new iPhone testers`;
+    enqueue(
+      db,
+      {
+        ...noticeMail(s.testflight_engineer!, `${s.game_name} playtest: ${n} for TestFlight`, null, [
+          `${n} for the ${s.game_name} playtest. Please add them to the external TestFlight group so Apple emails them an invite. ` +
+            "They've been told to expect it within a day.",
+          people.map((p) => `${p.name ? `${p.name} ` : ''}<${p.testflight_to}>`).join('\n'),
+          'The attached CSV (first name, last name, email; no header) is for App Store Connect: TestFlight → your external group → ' +
+            'Testers → + → Import from CSV file.',
+          "You'll get another email when more people sign up, at most once a day.",
+        ]),
+        attachments: [{ filename: `${s.slug}-testflight-${day}.csv`, content: Buffer.from(`${csv}\r\n`).toString('base64'), content_type: 'text/csv' }],
+      },
+      'season_testflight',
+      iso(),
+    );
+    const mark = db.prepare('UPDATE pt_people SET testflight_listed_at = ? WHERE id = ?');
+    for (const p of people) mark.run(iso(), p.id);
+    db.prepare('UPDATE pt_seasons SET testflight_sent_at = ? WHERE slug = ?').run(iso(), s.slug);
+  }
+
   // --- what a playtester sees ----------------------------------------------------------------------------------
 
   function page(p: PersonRow) {
@@ -408,7 +514,15 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         : s.nda_text
           ? { text: s.nda_text, version: ndaVersion(s.nda_text), agreed_at: null }
           : null,
-      me: { name: p.name, email: p.email, platforms: splitPlatforms(p.platforms), discord_name: p.discord_name, reminders: !!p.reminders },
+      me: {
+        name: p.name, email: p.email, platforms: splitPlatforms(p.platforms), discord_name: p.discord_name, reminders: !!p.reminders,
+        testflight_to: p.testflight_to, testflight_listed: !!p.testflight_listed_at,
+      },
+      // How to get the game: once they've agreed and booked. `ready` is false until Tyler switches the build email on.
+      builds:
+        !locked && liveSessionCount(p.id) > 0
+          ? { ready: !!s.builds_on, sections: s.builds_on ? buildSections(s, splitPlatforms(p.platforms), p.testflight_to, true) : [] }
+          : null,
       welcome_slots: slotsOf('welcome'),
       sessions: slotsOf('session'),
     };
@@ -482,7 +596,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     personForSession: (token: string) => personFor(token, 'session'),
     page,
 
-    saveMe(p: PersonRow, body: { platforms?: unknown; discord_name?: unknown; name?: unknown; reminders?: unknown }) {
+    saveMe(p: PersonRow, body: { platforms?: unknown; discord_name?: unknown; name?: unknown; reminders?: unknown; testflight_to?: unknown }) {
       if (body.reminders !== undefined) {
         if (typeof body.reminders !== 'boolean') throw new PlaytestError(400, 'Reminders are on or off.');
         db.prepare('UPDATE pt_people SET reminders = ? WHERE id = ?').run(body.reminders ? 1 : 0, p.id);
@@ -492,6 +606,16 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           throw new PlaytestError(400, 'Pick iPhone, Android or PC.');
         const list = PLATFORMS.filter((x) => (body.platforms as unknown[]).includes(x));
         db.prepare('UPDATE pt_people SET platforms = ? WHERE id = ?').run(list.join(','), p.id);
+        // Ticking iPhone: their invite goes to their list address unless they give another.
+        if (list.includes('iphone') && !p.testflight_to && body.testflight_to === undefined)
+          db.prepare('UPDATE pt_people SET testflight_to = ? WHERE id = ?').run(p.email, p.id);
+      }
+      if (body.testflight_to !== undefined) {
+        const to = String(body.testflight_to ?? '').trim();
+        if (!EMAIL_RE.test(to) || to.length > 254) throw new PlaytestError(400, 'Enter the email address for your TestFlight invite.');
+        // A new address goes on the engineer's next list.
+        if (to.toLowerCase() !== (p.testflight_to ?? '').toLowerCase())
+          db.prepare('UPDATE pt_people SET testflight_to = ?, testflight_listed_at = NULL WHERE id = ?').run(to, p.id);
       }
       if (body.discord_name !== undefined) {
         const name = body.discord_name === null ? '' : String(body.discord_name).trim();
@@ -605,6 +729,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
             `SELECT COUNT(DISTINCT g.person_id) AS n FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
              WHERE s.season = ? AND s.kind = 'session' AND s.status != 'cancelled' AND g.status IN ('confirmed', 'waitlisted')`,
           ),
+          builds_sent: q('SELECT COUNT(*) AS n FROM pt_people WHERE season = ? AND build_sent_at IS NOT NULL'),
+          testflight_due: testflightDue(s).length,
           with_welcome: q(
             `SELECT COUNT(DISTINCT g.person_id) AS n FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
              WHERE s.season = ? AND s.kind = 'welcome' AND s.status != 'cancelled' AND g.status IN ('confirmed', 'waitlisted')`,
@@ -625,6 +751,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         name: 80, game_name: 80, dates: 80, pitch: 300, intro: 2000, nda_text: 8000,
         invite_subject: 150, invite_heading: 150, invite_body: 3000, invite_button: 40,
         signin_subject: 150, signin_heading: 150, signin_body: 3000, signin_button: 40,
+        build_subject: 150, build_heading: 150, build_body: 3000, ios_note: 3000, android_note: 1500, pc_note: 1500,
       };
       const sets: string[] = [];
       const values: (string | number | null)[] = [];
@@ -632,7 +759,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         if (body[key] === undefined) continue;
         const value = String(body[key] ?? '').replace(/\r\n/g, '\n').trim();
         if (value.length > max) throw new PlaytestError(400, `${key.replace(/_/g, ' ')} is too long (${max} characters at most).`);
-        if (!value && !['dates', 'pitch', 'intro', 'nda_text'].includes(key)) throw new PlaytestError(400, `${key.replace(/_/g, ' ')} can't be empty.`);
+        if (!value && !['dates', 'pitch', 'intro', 'nda_text', 'build_body', 'android_note', 'pc_note'].includes(key)) throw new PlaytestError(400, `${key.replace(/_/g, ' ')} can't be empty.`);
         sets.push(`${key} = ?`);
         values.push(value);
       }
@@ -655,6 +782,24 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         if (!label || label.length > 60) throw new PlaytestError(400, 'The video link text is 1 to 60 characters.');
         sets.push('video_label = ?');
         values.push(label);
+      }
+      for (const [key, what] of [['android_url', 'Android'], ['pc_url', 'PC']] as const) {
+        if (body[key] === undefined) continue;
+        const url = String(body[key] ?? '').trim();
+        if (url && (!/^https:\/\/\S+$/.test(url) || url.length > 500)) throw new PlaytestError(400, `The ${what} link should start with https://.`);
+        sets.push(`${key} = ?`);
+        values.push(url || null);
+      }
+      if (body.testflight_engineer !== undefined) {
+        const to = String(body.testflight_engineer ?? '').trim();
+        if (to && (!EMAIL_RE.test(to) || to.length > 254)) throw new PlaytestError(400, "Enter the engineer's email address.");
+        sets.push('testflight_engineer = ?');
+        values.push(to || null);
+      }
+      if (body.builds_on !== undefined) {
+        if (typeof body.builds_on !== 'boolean') throw new PlaytestError(400, 'The build email is on or off.');
+        sets.push('builds_on = ?');
+        values.push(body.builds_on ? 1 : 0);
       }
       if (body.require_welcome !== undefined) {
         sets.push('require_welcome = ?');
@@ -701,6 +846,9 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         unsubscribed_at: r.unsubscribed_at,
         platforms: splitPlatforms(r.platforms),
         discord_name: r.discord_name,
+        testflight_to: r.testflight_to,
+        testflight_listed_at: r.testflight_listed_at,
+        build_sent_at: r.build_sent_at,
         welcome_at: welcomeAt.get(r.id) ?? null,
         sessions: sessions.get(r.id) ?? 0,
       }));
@@ -849,6 +997,102 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         )
         .all(slot.id)
         .map((r) => ({ ...(r as Record<string, unknown>), platforms: splitPlatforms(String((r as { platforms: string }).platforms)) }));
+    },
+
+    /** The build email as a sample player on all three platforms would get it. */
+    previewBuilds(slug: string) {
+      const s = season(slug);
+      const mail = buildMail({
+        to: 'you@example.com', name: 'Sam', subject: s.build_subject, heading: s.build_heading, body: s.build_body,
+        sections: buildSections(s, [...PLATFORMS], 'sam@example.com'), pageUrl: `${urls.site}/playtest/${s.slug}`,
+      });
+      return { subject: mail.subject, html: mail.html ?? '', text: mail.text };
+    },
+
+    sendBuildsTest(slug: string, to: string) {
+      const s = season(slug);
+      const mail = buildMail({
+        to, name: null, subject: `[Test] ${s.build_subject}`, heading: s.build_heading, body: s.build_body,
+        sections: buildSections(s, [...PLATFORMS], to), pageUrl: `${urls.site}/playtest/${s.slug}`,
+      });
+      enqueue(db, mail, 'season_builds_test', iso());
+      return { ok: true, to };
+    },
+
+    /** Everyone who ticked iPhone, for the admin list and the CSV download. */
+    testflight(slug: string) {
+      const s = season(slug);
+      return (
+        db
+          .prepare(`SELECT * FROM pt_people WHERE season = ? AND (',' || platforms || ',') LIKE '%,iphone,%' ORDER BY id`)
+          .all(slug) as unknown as PersonRow[]
+      ).map((p) => ({
+        id: p.id,
+        name: p.name,
+        email: p.email,
+        testflight_to: p.testflight_to,
+        booked: liveSessionCount(p.id) > 0,
+        nda_agreed: !needsNda(s, p),
+        listed_at: p.testflight_listed_at,
+      }));
+    },
+
+    /** "Send the new ones now", instead of waiting for the daily email. */
+    sendTestflightNow(slug: string) {
+      return tx(() => {
+        const s = season(slug);
+        if (!s.testflight_engineer) throw new PlaytestError(400, "Add the engineer's email address first.");
+        const people = testflightDue(s);
+        if (!people.length) throw new PlaytestError(400, 'Nobody new to add: everyone booked on iPhone has been sent.');
+        sendTestflightList(s, people);
+        return { sent: people.length, to: s.testflight_engineer };
+      });
+    },
+
+    /** Every 30 seconds: the build email for people whose first booking is at least 10 minutes old, once each, when
+     *  the season's build email is on. Someone who hasn't agreed to the NDA waits until they do. */
+    queueBuilds() {
+      const cutoff = new Date(now().getTime() - BUILD_DELAY_MINUTES * 60_000).toISOString();
+      const rows = db
+        .prepare(
+          `SELECT p.* FROM pt_people p JOIN pt_seasons s ON s.slug = p.season
+           WHERE s.status = 'active' AND s.builds_on = 1 AND p.build_sent_at IS NULL AND EXISTS (
+             SELECT 1 FROM pt_signups g JOIN pt_slots t ON t.id = g.slot_id
+             WHERE g.person_id = p.id AND t.kind = 'session' AND t.status != 'cancelled'
+               AND g.status IN ('confirmed', 'waitlisted') AND g.created_at <= ?)
+           ORDER BY p.id`,
+        )
+        .all(cutoff) as unknown as PersonRow[];
+      let queued = 0;
+      for (const p of rows) {
+        tx(() => {
+          const s = season(p.season);
+          if (needsNda(s, p)) return;
+          // Group mail, ahead of invites: switching it on with many people booked can't use up the day's sends.
+          enqueue(db, buildMailFor(s, p), 'season_builds', iso(), true);
+          db.prepare('UPDATE pt_people SET build_sent_at = ? WHERE id = ?').run(iso(), p.id);
+          queued++;
+        });
+      }
+      return queued;
+    },
+
+    /** Every 30 seconds: the engineer's list of new iPhone players, at most once a day per season. */
+    queueTestflight() {
+      const seasons = db
+        .prepare(`SELECT * FROM pt_seasons WHERE status = 'active' AND testflight_engineer IS NOT NULL`)
+        .all() as unknown as SeasonRow[];
+      let sent = 0;
+      for (const s of seasons) {
+        if (s.testflight_sent_at && now().getTime() - Date.parse(s.testflight_sent_at) < TESTFLIGHT_EVERY) continue;
+        tx(() => {
+          const people = testflightDue(s);
+          if (!people.length) return;
+          sendTestflightList(s, people);
+          sent += people.length;
+        });
+      }
+      return sent;
     },
 
     /** Every 30 seconds: the reminder 10 minutes before, with the Discord link, once per booking. People who turned

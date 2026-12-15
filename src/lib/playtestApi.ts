@@ -31,9 +31,28 @@ export interface SeasonPage {
   /** The playtest NDA, or null when the season has none. Until `agreed_at` is set, the server holds back the intro,
    *  the Discord invite and every session they haven't already booked. */
   nda?: { text: string; version: string; agreed_at: string | null } | null;
-  me: { name: string | null; email: string; platforms: Platform[]; discord_name: string | null; reminders: boolean };
+  me: {
+    name: string | null;
+    email: string;
+    platforms: Platform[];
+    discord_name: string | null;
+    reminders: boolean;
+    /** Where Apple sends their TestFlight invite (iPhone players). */
+    testflight_to?: string | null;
+    /** True once their address has gone to the engineer. */
+    testflight_listed?: boolean;
+  };
+  /** How to get the game, once they've agreed and booked (U37). `ready` is false until Tyler switches it on. */
+  builds?: { ready: boolean; sections: BuildSection[] } | null;
   welcome_slots: SeasonSlot[];
   sessions: SeasonSlot[];
+}
+
+export interface BuildSection {
+  title: string;
+  body: string;
+  button?: { label: string; url: string } | null;
+  extra?: string;
 }
 
 export interface InterestResult {
@@ -81,7 +100,7 @@ export const playtestApi = {
   redeem: (token: string, timezone: string | null) =>
     request<{ session: string; season: string }>('/playtest/redeem', { json: { token, timezone }, base }),
   me: (session: string) => request<SeasonPage>('/playtest/me', { token: session, base }),
-  saveMe: (session: string, patch: { platforms?: Platform[]; discord_name?: string | null; reminders?: boolean }) =>
+  saveMe: (session: string, patch: { platforms?: Platform[]; discord_name?: string | null; reminders?: boolean; testflight_to?: string }) =>
     request<SeasonPage>('/playtest/me', { method: 'PUT', json: patch, token: session, base }),
   agreeNda: (session: string, version: string) =>
     request<SeasonPage>('/playtest/me/nda', { json: { version }, token: session, base }),
@@ -111,7 +130,21 @@ export interface SeasonCopy {
   signin_button: string;
 }
 
-export interface AdminSeason extends SeasonCopy {
+export interface BuildSettings {
+  builds_on: boolean | number;
+  build_subject: string;
+  build_heading: string;
+  build_body: string;
+  ios_note: string;
+  android_url: string | null;
+  android_note: string;
+  pc_url: string | null;
+  pc_note: string;
+  testflight_engineer: string | null;
+  testflight_sent_at?: string | null;
+}
+
+export interface AdminSeason extends SeasonCopy, BuildSettings {
   slug: string;
   name: string;
   game_name: string;
@@ -138,6 +171,9 @@ export interface AdminSeason extends SeasonCopy {
     unsubscribed: number;
     with_session: number;
     with_welcome: number;
+    builds_sent: number;
+    /** iPhone players booked but not yet sent to the engineer. */
+    testflight_due: number;
   };
   email: { pending: number; failed: number; disabled: number; bulk_sent_last_day: number };
 }
@@ -155,8 +191,21 @@ export interface SeasonPerson {
   unsubscribed_at: string | null;
   platforms: Platform[];
   discord_name: string | null;
+  testflight_to: string | null;
+  testflight_listed_at: string | null;
+  build_sent_at: string | null;
   welcome_at: string | null;
   sessions: number;
+}
+
+export interface TestflightPerson {
+  id: number;
+  name: string | null;
+  email: string;
+  testflight_to: string | null;
+  booked: boolean;
+  nda_agreed: boolean;
+  listed_at: string | null;
 }
 
 export interface AdminSlot extends SeasonSlot {
@@ -188,7 +237,7 @@ const A = (slug: string) => `/playtest/admin/seasons/${encodeURIComponent(slug)}
 
 export const seasonAdmin = {
   season: (t: string, slug: string) => request<AdminSeason>(A(slug), { token: t, base }),
-  update: (t: string, slug: string, patch: Partial<Omit<AdminSeason, 'stats' | 'email'>>) =>
+  update: (t: string, slug: string, patch: Partial<Omit<AdminSeason, 'stats' | 'email' | 'builds_on'>> & { builds_on?: boolean }) =>
     request<AdminSeason>(A(slug), { method: 'PATCH', json: patch, token: t, base }),
   people: (t: string, slug: string) => request<SeasonPerson[]>(`${A(slug)}/people`, { token: t, base }),
   addPeople: (t: string, slug: string, text: string, interested: boolean) =>
@@ -199,12 +248,15 @@ export const seasonAdmin = {
     }),
   removePerson: (t: string, slug: string, id: number) =>
     request<{ ok: boolean }>(`${A(slug)}/people/${id}`, { method: 'DELETE', token: t, base }),
-  preview: (t: string, slug: string, kind: EmailKind) =>
+  preview: (t: string, slug: string, kind: EmailKind | 'builds') =>
     request<{ subject: string; html: string; text: string }>(`${A(slug)}/preview/${kind}`, { token: t, base }),
-  test: (t: string, slug: string, kind: EmailKind, to: string) =>
+  test: (t: string, slug: string, kind: EmailKind | 'builds', to: string) =>
     request<{ ok: boolean; to: string }>(`${A(slug)}/test/${kind}`, { json: { to }, token: t, base }),
   send: (t: string, slug: string, kind: EmailKind, expected: number) =>
     request<{ queued: number; season: AdminSeason }>(`${A(slug)}/send`, { json: { kind, expected }, token: t, base }),
+  testflight: (t: string, slug: string) => request<TestflightPerson[]>(`${A(slug)}/testflight`, { token: t, base }),
+  sendTestflight: (t: string, slug: string) =>
+    request<{ sent: number; to: string }>(`${A(slug)}/testflight/send`, { method: 'POST', token: t, base }),
   slots: (t: string, slug: string) => request<AdminSlot[]>(`${A(slug)}/slots`, { token: t, base }),
   addSlot: (t: string, slug: string, input: SlotInput) =>
     request<AdminSlot>(`${A(slug)}/slots`, { json: input, token: t, base }),

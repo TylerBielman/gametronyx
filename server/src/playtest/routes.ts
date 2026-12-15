@@ -157,17 +157,27 @@ export function playtestRoutes(app: FastifyInstance, { service, admin, now }: Pl
     return { ok: true };
   });
 
-  app.get<{ Params: { slug: string; kind: string } }>(`${A}/preview/:kind`, async (request, reply) =>
-    (await admin(request, reply)) ? service.preview(request.params.slug, kindOf(request.params.kind)) : reply,
-  );
+  app.get<{ Params: { slug: string; kind: string } }>(`${A}/preview/:kind`, async (request, reply) => {
+    if (!(await admin(request, reply))) return reply;
+    const { slug, kind } = request.params;
+    return kind === 'builds' ? service.previewBuilds(slug) : service.preview(slug, kindOf(kind));
+  });
 
   // The page fills in the admin's own address (the leaderboard never keeps account emails).
   app.post<{ Params: { slug: string; kind: string } }>(`${A}/test/:kind`, async (request, reply) => {
     if (!(await admin(request, reply))) return reply;
     const to = String(body(request).to ?? '').trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to) || to.length > 254) return reply.code(400).send({ detail: 'Enter the address to send the test to.' });
-    return service.sendTest(request.params.slug, kindOf(request.params.kind), to);
+    const { slug, kind } = request.params;
+    return kind === 'builds' ? service.sendBuildsTest(slug, to) : service.sendTest(slug, kindOf(kind), to);
   });
+
+  // iPhone players for TestFlight (U37): the list, and "send the new ones to the engineer now".
+  app.get<Slug>(`${A}/testflight`, async (request, reply) => ((await admin(request, reply)) ? service.testflight(request.params.slug) : reply));
+
+  app.post<Slug>(`${A}/testflight/send`, async (request, reply) =>
+    (await admin(request, reply)) ? service.sendTestflightNow(request.params.slug) : reply,
+  );
 
   app.post<Slug>(`${A}/send`, async (request, reply) => {
     if (!(await admin(request, reply))) return reply;

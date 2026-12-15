@@ -221,7 +221,49 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
     `);
     db.prepare(`UPDATE pt_seasons SET nda_text = ? WHERE slug = 'card-clash'`).run(CARD_CLASH_NDA);
   },
+  // 7: getting the build to playtesters (Tyler, 2026-12-15, U37). One email after someone's first booking with a
+  // section per platform: Android and PC are links; iPhone goes through TestFlight by invite, so iPhone players
+  // give the address for their TestFlight invite and the engineer gets a daily list to add. Off until Tyler switches it on.
+  (db) => {
+    db.exec(`
+      ALTER TABLE pt_seasons ADD COLUMN builds_on INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE pt_seasons ADD COLUMN build_subject TEXT NOT NULL DEFAULT 'Card Clash: how to get the game';
+      ALTER TABLE pt_seasons ADD COLUMN build_heading TEXT NOT NULL DEFAULT 'Get Card Clash';
+      ALTER TABLE pt_seasons ADD COLUMN build_body TEXT NOT NULL DEFAULT '';
+      ALTER TABLE pt_seasons ADD COLUMN ios_note TEXT NOT NULL DEFAULT '';
+      ALTER TABLE pt_seasons ADD COLUMN android_url TEXT;
+      ALTER TABLE pt_seasons ADD COLUMN android_note TEXT NOT NULL DEFAULT '';
+      ALTER TABLE pt_seasons ADD COLUMN pc_url TEXT;
+      ALTER TABLE pt_seasons ADD COLUMN pc_note TEXT NOT NULL DEFAULT '';
+      ALTER TABLE pt_seasons ADD COLUMN testflight_engineer TEXT;
+      ALTER TABLE pt_seasons ADD COLUMN testflight_sent_at TEXT;
+      ALTER TABLE pt_people ADD COLUMN testflight_to TEXT;
+      ALTER TABLE pt_people ADD COLUMN testflight_listed_at TEXT;
+      ALTER TABLE pt_people ADD COLUMN build_sent_at TEXT;
+    `);
+    db.prepare(`UPDATE pt_seasons SET build_body = ?, ios_note = ?, android_note = ?, pc_note = ?`).run(
+      "Thanks for booking! Here's how to get the game. Install it before your first session so you're ready to play.",
+      IOS_NOTE,
+      'Open the link on your Android phone and follow the steps.',
+      'Open the link on your PC to download the game.',
+    );
+    // People who already ticked iPhone get their TestFlight invite at their list address unless they change it.
+    db.exec(`UPDATE pt_people SET testflight_to = email WHERE (',' || platforms || ',') LIKE '%,iphone,%'`);
+  },
 ];
+
+/** The first TestFlight instructions (Tyler, 2026-12-15): editable in Admin → Card Clash → Builds. */
+const IOS_NOTE = [
+  "The iPhone version comes through TestFlight, Apple's free app for trying games before they launch. We add you as a " +
+    'tester, then Apple emails you an invite, usually within a day.',
+  'How to install:\n' +
+    '1. On your iPhone, install TestFlight from the App Store (it\'s free, made by Apple).\n' +
+    '2. Open the email from TestFlight (it says you\'ve been invited to test Card Clash) and tap View in TestFlight.\n' +
+    '3. In TestFlight, tap Accept, then Install. Card Clash appears on your home screen like any other app.',
+  "Can't find the email? Search your inbox and spam for \"TestFlight\". If the button doesn't work, open TestFlight, " +
+    'tap Redeem and type the code from the email.',
+  'New versions: TestFlight lets you know when there is one. Open TestFlight and tap Update before each session.',
+].join('\n\n');
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
