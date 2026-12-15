@@ -168,7 +168,6 @@ function AddPeople({ onChanged }: { onChanged: () => void }) {
   const { token } = useAuth();
   const { busy, note, setNote, run } = useAction();
   const [text, setText] = useState('');
-  const [yes, setYes] = useState(false);
   return (
     <Panel className="mb-6">
       <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Add people</h2>
@@ -178,10 +177,6 @@ function AddPeople({ onChanged }: { onChanged: () => void }) {
       </p>
       {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
       <TextArea label="Email addresses" value={text} rows={6} onChange={(e) => setText(e.target.value)} />
-      <label className="mb-4 flex items-start gap-3 text-sm">
-        <input type="checkbox" className="mt-0.5 h-5 w-5 accent-[var(--red)]" checked={yes} onChange={(e) => setYes(e.target.checked)} />
-        <span>These people already said yes (they skip the invite email and go straight to the sign-in email)</span>
-      </label>
       <button
         type="button"
         className="btn gold"
@@ -190,7 +185,7 @@ function AddPeople({ onChanged }: { onChanged: () => void }) {
           if (!token) return;
           let msg = '';
           const ok = await run(async () => {
-            const r = await seasonAdmin.addPeople(token, SLUG, text, yes);
+            const r = await seasonAdmin.addPeople(token, SLUG, text, false);
             msg = `Added ${r.added}.${r.already ? ` ${r.already} were already on the list.` : ''}${
               r.invalid.length ? ` Skipped lines with no address: ${r.invalid.join(' · ')}` : ''
             }`;
