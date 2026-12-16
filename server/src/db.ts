@@ -250,6 +250,15 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
     // People who already ticked iPhone get their TestFlight invite at their list address unless they change it.
     db.exec(`UPDATE pt_people SET testflight_to = email WHERE (',' || platforms || ',') LIKE '%,iphone,%'`);
   },
+  // 8: the engineer's TestFlight list goes at set times of day instead of once a day (Tyler, 2026-12-16, A83).
+  // testflight_slot_at is the last send time already handled, so each time goes at most once.
+  (db) => {
+    db.exec(`
+      ALTER TABLE pt_seasons ADD COLUMN testflight_times TEXT NOT NULL DEFAULT '06:00,12:00,16:00,22:00';
+      ALTER TABLE pt_seasons ADD COLUMN testflight_tz TEXT NOT NULL DEFAULT 'America/Vancouver';
+      ALTER TABLE pt_seasons ADD COLUMN testflight_slot_at TEXT;
+    `);
+  },
 ];
 
 /** The first TestFlight instructions (Tyler, 2026-12-15): editable in Admin → Card Clash → Builds. */

@@ -144,6 +144,9 @@ export interface BuildSettings {
   pc_note: string;
   testflight_engineer: string | null;
   testflight_sent_at?: string | null;
+  /** When the engineer's list can go, "06:00,12:00,16:00,22:00", in testflight_tz (A83). */
+  testflight_times?: string;
+  testflight_tz?: string;
 }
 
 export interface AdminSeason extends SeasonCopy, BuildSettings {

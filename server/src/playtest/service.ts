@@ -52,9 +52,14 @@ export interface SeasonRow {
   android_note: string;
   pc_url: string | null;
   pc_note: string;
-  /** Who adds iPhone players to TestFlight; gets a daily list. */
+  /** Who adds iPhone players to TestFlight; gets a list at each send time when there's someone new. */
   testflight_engineer: string | null;
   testflight_sent_at: string | null;
+  /** When the engineer's list can go, e.g. "06:00,12:00,16:00,22:00", in testflight_tz (A83). */
+  testflight_times: string;
+  testflight_tz: string;
+  /** The last send time already handled. */
+  testflight_slot_at: string | null;
   created_at: string;
 }
 
@@ -114,8 +119,6 @@ export const PLATFORMS = ['iphone', 'android', 'pc'] as const;
 export const REMINDER_MINUTES = 10;
 /** The build email waits this long after a first booking, so people can tick their platforms first (A75). */
 export const BUILD_DELAY_MINUTES = 10;
-/** The engineer's TestFlight list goes at most this often. */
-const TESTFLIGHT_EVERY = 86_400_000;
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -474,7 +477,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           people.map((p) => `${p.name ? `${p.name} ` : ''}<${p.testflight_to}>`).join('\n'),
           'The attached CSV (first name, last name, email; no header) is for App Store Connect: TestFlight → your external group → ' +
             'Testers → + → Import from CSV file.',
-          "You'll get another email when more people sign up, at most once a day.",
+          `You'll get another email when more people sign up. Lists go at ${timesLabel(s.testflight_times)} ${zoneLabel(s.testflight_tz)} time, only when there's someone new.`,
         ]),
         attachments: [{ filename: `${s.slug}-testflight-${day}.csv`, content: Buffer.from(`${csv}\r\n`).toString('base64'), content_type: 'text/csv' }],
       },
@@ -802,6 +805,10 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         sets.push('testflight_engineer = ?');
         values.push(to || null);
       }
+      if (body.testflight_times !== undefined) {
+        sets.push('testflight_times = ?');
+        values.push(parseTimes(body.testflight_times));
+      }
       if (body.builds_on !== undefined) {
         if (typeof body.builds_on !== 'boolean') throw new PlaytestError(400, 'The build email is on or off.');
         sets.push('builds_on = ?');
@@ -1083,14 +1090,17 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       return queued;
     },
 
-    /** Every 30 seconds: the engineer's list of new iPhone players, at most once a day per season. */
+    /** Every 30 seconds: at each of the season's send times, the engineer's list of new iPhone players, if any (A83).
+     *  Someone who becomes due between times waits for the next one. */
     queueTestflight() {
       const seasons = db
         .prepare(`SELECT * FROM pt_seasons WHERE status = 'active' AND testflight_engineer IS NOT NULL`)
         .all() as unknown as SeasonRow[];
       let sent = 0;
       for (const s of seasons) {
-        if (s.testflight_sent_at && now().getTime() - Date.parse(s.testflight_sent_at) < TESTFLIGHT_EVERY) continue;
+        const slot = lastSendTime(s.testflight_times, s.testflight_tz, now());
+        if (!slot || (s.testflight_slot_at && Date.parse(s.testflight_slot_at) >= slot.getTime())) continue;
+        db.prepare('UPDATE pt_seasons SET testflight_slot_at = ? WHERE slug = ?').run(slot.toISOString(), s.slug);
         tx(() => {
           const people = testflightDue(s);
           if (!people.length) return;
@@ -1140,6 +1150,65 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
 }
 
 export type PlaytestService = ReturnType<typeof playtestService>;
+
+/** "6, noon, 4:30 pm, 22:00" → "06:00,12:00,16:30,22:00": sorted, no repeats. */
+export function parseTimes(input: unknown): string {
+  const bad = new PlaytestError(400, 'Enter send times like 6:00, 12:00, 16:00, 22:00.');
+  const out = new Set<string>();
+  const words: Record<string, string> = { noon: '12pm', midnight: '12am' };
+  for (const raw of String(input ?? '').replace(/(\d)\s+(am|pm)\b/gi, '$1$2').split(/[,;\s]+/).filter(Boolean)) {
+    const part = words[raw.toLowerCase()] ?? raw;
+    const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(part);
+    if (!m) throw bad;
+    let h = Number(m[1]);
+    const min = Number(m[2] ?? 0);
+    const ampm = m[3]?.toLowerCase();
+    if (ampm) {
+      if (h < 1 || h > 12) throw bad;
+      h = (h % 12) + (ampm === 'pm' ? 12 : 0);
+    }
+    if (h > 23 || min > 59) throw bad;
+    out.add(`${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`);
+  }
+  if (!out.size || out.size > 24) throw bad;
+  return [...out].sort().join(',');
+}
+
+/** "06:00,12:00,16:30" → "6am, 12pm and 4:30pm". */
+export function timesLabel(times: string): string {
+  const list = times.split(',').map((t) => {
+    const [h, m] = t.split(':').map(Number);
+    return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h < 12 ? 'am' : 'pm'}`;
+  });
+  return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0];
+}
+
+/** "America/Vancouver" → "Vancouver". */
+export const zoneLabel = (tz: string) => tz.split('/').pop()!.replace(/_/g, ' ');
+
+/** Minutes the zone is ahead of UTC at that moment. */
+function zoneOffsetMin(at: number, timeZone: string): number {
+  const part = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value;
+  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(part ?? '');
+  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+}
+
+/** The latest of today's or yesterday's send times (wall clock in the zone) that isn't after `at`. */
+export function lastSendTime(times: string, timeZone: string, at: Date): Date | null {
+  let best: number | null = null;
+  for (const back of [0, 1]) {
+    const day = new Date(at.getTime() - back * 86_400_000);
+    const [y, mo, d] = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(day).split('-').map(Number);
+    for (const t of times.split(',')) {
+      const [h, mi] = t.split(':').map(Number);
+      const wall = Date.UTC(y, mo - 1, d, h, mi);
+      let utc = wall - zoneOffsetMin(wall, timeZone) * 60_000;
+      utc = wall - zoneOffsetMin(utc, timeZone) * 60_000;
+      if (utc <= at.getTime() && (best === null || utc > best)) best = utc;
+    }
+  }
+  return best === null ? null : new Date(best);
+}
 
 function validZone(tz: string): boolean {
   try {

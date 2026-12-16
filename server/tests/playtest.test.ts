@@ -5,7 +5,7 @@ import type { Accounts, Identity, Player } from '../src/accounts.js';
 import { buildApp } from '../src/app.js';
 import { openDb, type Db } from '../src/db.js';
 import { sendDue, type Mail } from '../src/playtest/email.js';
-import { parseList, playtestService } from '../src/playtest/service.js';
+import { lastSendTime, parseList, parseTimes, playtestService, timesLabel } from '../src/playtest/service.js';
 
 const PLAYERS: Record<string, Player> = {
   tyler: { id: 9, username: 'Tyler', role: 'admin' },
@@ -499,8 +499,9 @@ describe('getting the build (U37)', () => {
     expect(outbox('season_builds')[0].text).toContain('Get it for Android: https://example.test/cc.apk');
   });
 
-  it("emails the engineer new iPhone players once a day with a TestFlight CSV, and a changed address goes on the next list", async () => {
+  it("emails the engineer new iPhone players at the send times with a TestFlight CSV, and a changed address goes on the next list (A83)", async () => {
     await call('PATCH', A, 'tyler', { testflight_engineer: 'eng@example.test' });
+    db.prepare(`UPDATE pt_seasons SET testflight_tz = 'UTC'`).run(); // the clock starts at 12:00 UTC, a send time
     const play = await slot('session', 72);
     await addPeople('Riley Q <riley@example.test>', true);
     const riley = await signIn('riley@example.test');
@@ -511,9 +512,18 @@ describe('getting the build (U37)', () => {
     expect((await call('GET', `${S}/me`, riley)).json().me.testflight_to).toBeNull();
     await call('PUT', `${S}/me`, riley, { testflight_to: 'riley@example.test' });
     tick();
+    expect(outbox('season_testflight')).toHaveLength(0); // 12:00 has been handled: waits for 16:00
+    clock += 4 * 3_600_000 - 60_000;
+    tick();
+    expect(outbox('season_testflight')).toHaveLength(0); // 15:59
+    clock += 60_000;
+    tick();
+    tick();
     const [first] = outbox('season_testflight');
+    expect(outbox('season_testflight')).toHaveLength(1); // 16:00, once
     expect(first.to_email).toBe('eng@example.test');
     expect(first.text).toContain('Riley Q <riley@example.test>');
+    expect(first.text).toContain('Lists go at 6am, 12pm, 4pm and 10pm UTC time');
     const csv = JSON.parse((db.prepare('SELECT attachments FROM pt_outbox WHERE id = ?').get(first.id) as { attachments: string }).attachments);
     expect(Buffer.from(csv[0].content, 'base64').toString()).toBe('Riley,Q,riley@example.test\r\n');
 
@@ -522,14 +532,31 @@ describe('getting the build (U37)', () => {
     await call('POST', `${S}/slots/${play}/book`, sam);
     await call('PUT', `${S}/me`, riley, { testflight_to: 'riley.apple@example.test' });
     tick();
-    expect(outbox('season_testflight')).toHaveLength(1); // at most once a day
+    expect(outbox('season_testflight')).toHaveLength(1);
     expect((await call('GET', `${A}/testflight`, 'tyler')).json().map((r: { listed_at: string | null }) => !!r.listed_at)).toEqual([false, false]); // Riley's new address and Sam are both due
-    clock += 24 * 3_600_000;
+    clock += 6 * 3_600_000; // 22:00
     tick();
     const second = outbox('season_testflight')[1];
     expect(second.text).toContain('<riley.apple@example.test>');
     expect(second.text).toContain('<sam@example.test>');
+    clock += 8 * 3_600_000; // 06:00, nobody new: nothing sent
+    tick();
+    expect(outbox('season_testflight')).toHaveLength(2);
     expect((await call('POST', `${A}/testflight/send`, 'tyler')).statusCode).toBe(400); // nobody new
+  });
+
+  it('reads send times the way people type them, in the season zone', async () => {
+    expect(parseTimes('22:00, 6am noon 4:30 pm, 6:00')).toBe('06:00,12:00,16:30,22:00');
+    expect(parseTimes('midnight')).toBe('00:00');
+    expect(() => parseTimes('25:00')).toThrow();
+    expect(() => parseTimes('')).toThrow();
+    expect(timesLabel('06:00,12:00,16:30,22:00')).toBe('6am, 12pm, 4:30pm and 10pm');
+    // New York: 22:00 EDT is 02:00 UTC in summer; 06:00 EST is 11:00 UTC in winter.
+    expect(lastSendTime('06:00,22:00', 'America/New_York', new Date('2026-07-01T03:00:00Z'))?.toISOString()).toBe('2026-07-01T02:00:00.000Z');
+    expect(lastSendTime('06:00,22:00', 'America/New_York', new Date('2026-01-15T12:00:00Z'))?.toISOString()).toBe('2026-01-15T11:00:00.000Z');
+    expect((await call('PATCH', A, 'tyler', { testflight_times: '6am, lunch' })).statusCode).toBe(400);
+    expect((await call('PATCH', A, 'tyler', { testflight_times: '7, 19' })).statusCode).toBe(200);
+    expect((await call('GET', A, 'tyler')).json()).toMatchObject({ testflight_times: '07:00,19:00', testflight_tz: 'America/Vancouver' });
   });
 
   it('checks the settings, and admin can preview and test the build email', async () => {
