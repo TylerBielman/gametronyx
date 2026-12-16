@@ -403,10 +403,17 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
 
   // --- getting the build (U37) --------------------------------------------------------------------------------
 
-  /** One section per platform they picked (all three if none): Android and PC are links, iPhone is TestFlight. */
+  /** The platforms players can pick. PC only once it has a link: Card Clash is for phones, with PC builds handed out
+   *  by hand as a backup (A81). */
+  function offered(s: SeasonRow) {
+    return PLATFORMS.filter((x) => x !== 'pc' || !!s.pc_url);
+  }
+
+  /** One section per offered platform they picked (all offered if none): Android and PC are links, iPhone is TestFlight. */
   function buildSections(s: SeasonRow, chosen: string[], testflightTo: string | null, onPage = false): BuildSection[] {
     const where = onPage ? 'above' : 'on the season page';
-    const show = chosen.length ? PLATFORMS.filter((x) => chosen.includes(x)) : [...PLATFORMS];
+    const picked = offered(s).filter((x) => chosen.includes(x));
+    const show = picked.length ? picked : offered(s);
     const notReady = (what: string) => `The ${what} version isn't ready yet. It'll be ${onPage ? 'here' : 'on the season page'} as soon as it is.`;
     return show.map((platform) => {
       if (platform === 'iphone')
@@ -508,6 +515,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       discord_invite_url: !s.require_welcome || welcome ? discordFor(s, p) : null,
       video_url: s.video_url,
       video_label: s.video_label,
+      platforms: offered(s),
       // Once agreed, the wording they agreed to, even if it has been edited since.
       nda: agreed
         ? { text: agreed.nda_text, version: agreed.nda_version, agreed_at: agreed.agreed_at }
@@ -999,7 +1007,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         .map((r) => ({ ...(r as Record<string, unknown>), platforms: splitPlatforms(String((r as { platforms: string }).platforms)) }));
     },
 
-    /** The build email as a sample player on all three platforms would get it. */
+    /** The build email as a sample player on every offered platform would get it. */
     previewBuilds(slug: string) {
       const s = season(slug);
       const mail = buildMail({

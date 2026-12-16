@@ -122,7 +122,7 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
       <fieldset className="mb-4">
         <legend className="mb-2 block font-display text-xs uppercase tracking-widest text-fg-2">I'll play on</legend>
         <div className="flex flex-wrap gap-2">
-          {PLATFORMS.map(([key, label]) => {
+          {PLATFORMS.filter(([key]) => !page.platforms || page.platforms.includes(key)).map(([key, label]) => {
             const on = platforms.includes(key);
             return (
               <button
