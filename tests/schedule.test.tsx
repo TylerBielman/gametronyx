@@ -1,10 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RequireAuth from '../src/components/RequireAuth';
 import Me from '../src/pages/Me';
-import { GameSchedule } from '../src/pages/Schedule';
+import { GameSchedule, SeatLine } from '../src/pages/Schedule';
 import { TOKEN_KEY } from '../src/lib/storage';
 import { mockApi, PLAYER, renderAt } from './helpers';
 
@@ -153,5 +153,24 @@ describe('my sessions', () => {
     ]);
     renderAt('/me', meRoute);
     expect(await screen.findByRole('link', { name: 'Find a scheduled playtest' })).toHaveAttribute('href', '/schedule');
+  });
+});
+
+describe('seat line', () => {
+  const text = (extra: object) => render(<SeatLine slot={slot(1, extra)} />).container.textContent;
+
+  it('says "seat" for a one-seat time', () => {
+    expect(text({ capacity: 1, seats_left: 1 })).toBe('1 of 1 seat left');
+    expect(text({ capacity: 20, seats_left: 1 })).toBe('1 of 20 seats left');
+  });
+
+  it('counts only the people ahead of someone already on the waitlist', () => {
+    expect(text({ seats_left: 0, waitlist_count: 3 })).toBe('Full · waitlist (3 ahead)');
+    expect(text({ seats_left: 0, waitlist_count: 1, my_signup: { id: 9, status: 'waitlisted', position: 1, remind_4h: false } })).toBe(
+      'Full · waitlist',
+    );
+    expect(text({ seats_left: 0, waitlist_count: 3, my_signup: { id: 9, status: 'waitlisted', position: 3, remind_4h: false } })).toBe(
+      'Full · waitlist (2 ahead)',
+    );
   });
 });

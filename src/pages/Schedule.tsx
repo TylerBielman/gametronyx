@@ -69,13 +69,16 @@ export function SeatLine({ slot }: { slot: Slot }) {
   if (slot.seats_left > 0) {
     return (
       <span className="text-ok">
-        {slot.seats_left} of {slot.capacity} seats left
+        {slot.seats_left} of {slot.capacity} {slot.capacity === 1 ? 'seat' : 'seats'} left
       </span>
     );
   }
+  // Someone already on the waitlist counts only the people in front of them.
+  const mine = slot.my_signup?.status === 'waitlisted' ? slot.my_signup.position : null;
+  const ahead = mine ? mine - 1 : slot.waitlist_count;
   return (
     <span className="text-red-text">
-      Full · waitlist{slot.waitlist_count ? ` (${slot.waitlist_count} ahead)` : ''}
+      Full · waitlist{ahead ? ` (${ahead} ahead)` : ''}
     </span>
   );
 }
