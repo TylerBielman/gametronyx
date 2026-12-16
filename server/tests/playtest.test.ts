@@ -464,6 +464,24 @@ describe('getting the build (U37)', () => {
     expect(page.builds.sections.map((x: { title: string }) => x.title)).toEqual(['iPhone (TestFlight)', 'PC']);
   });
 
+  it('offers PC only while it has a link (A81)', async () => {
+    await call('PATCH', A, 'tyler', { ...builds, pc_url: null });
+    const play = await slot('session', 72);
+    const session = await signIn('a@example.test');
+    expect((await call('GET', `${S}/me`, session)).json().platforms).toEqual(['iphone', 'android']);
+    await call('PUT', `${S}/me`, session, { platforms: ['pc'] }); // ticked before PC was switched off
+    await call('POST', `${S}/slots/${play}/book`, session);
+    clock += 10 * 60_000;
+    tick();
+    const [mail] = outbox('season_builds');
+    expect(mail.text).toContain('== iPhone (TestFlight) ==');
+    expect(mail.text).toContain('== Android ==');
+    expect(mail.text).not.toContain('PC');
+    const page = (await call('GET', `${S}/me`, session)).json();
+    expect(page.builds.sections.map((x: { title: string }) => x.title)).toEqual(['iPhone (TestFlight)', 'Android']);
+    expect((await call('GET', `${A}/preview/builds`, 'tyler')).json().text).not.toContain('PC');
+  });
+
   it('waits while the build email is off, then catches up everyone booked; nobody unbooked or without the NDA', async () => {
     const play = await slot('session', 72);
     const booked = await signIn('a@example.test');

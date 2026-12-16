@@ -15,8 +15,8 @@ export default function AdminLayout() {
   return (
     <div>
       <p className="kicker mb-2">Admin</p>
-      <nav aria-label="Admin sections" className="-mx-4 mb-8 overflow-x-auto border-b border-line px-4">
-        <ul className="flex min-w-max gap-1">
+      <nav aria-label="Admin sections" className="mb-8 border-b border-line">
+        <ul className="-ml-3 flex flex-wrap gap-x-1">
           {TABS.map(([path, label]) => (
             <li key={path}>
               <NavLink

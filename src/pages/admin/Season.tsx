@@ -348,7 +348,7 @@ function BuildsEditor({ season, onChanged }: { season: AdminSeason; onChanged: (
       <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Build email</h2>
       <p className="mb-4 text-sm text-fg-2">
         How players get the game. Once it's on, each player gets it 10 minutes after their first booking, with a section for
-        each platform they picked (all three if they picked none). The same steps show on their season page. iPhone players
+        each platform they picked (every offered platform if they picked none; PC only once it has a link). The same steps show on their season page. iPhone players
         get the TestFlight steps; their addresses go to your engineer (below).
       </p>
       {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
@@ -390,7 +390,7 @@ function BuildsEditor({ season, onChanged }: { season: AdminSeason; onChanged: (
       <TextArea label="Android steps" value={f.android_note} rows={3} maxLength={1500} onChange={set('android_note')} />
       <Field
         label="PC link"
-        hint="A download link. Empty: PC players are told it's coming."
+        hint="Leave empty to keep PC off: players only see iPhone and Android. Add a download link to offer PC."
         placeholder="https://…"
         value={f.pc_url}
         onChange={set('pc_url')}
@@ -418,7 +418,7 @@ function BuildsEditor({ season, onChanged }: { season: AdminSeason; onChanged: (
       {preview && (
         <div className="mb-4">
           <p className="mb-2 text-sm text-fg-2">
-            <strong>Subject:</strong> {preview.subject} <span className="text-fg-3">(shown with all three platforms)</span>
+            <strong>Subject:</strong> {preview.subject} <span className="text-fg-3">(shown with every offered platform)</span>
           </p>
           <iframe title="Build email preview" srcDoc={preview.html} sandbox="" className="h-[560px] w-full rounded-lg border border-line bg-white" />
         </div>

@@ -28,6 +28,8 @@ export interface SeasonPage {
   /** The explainer video (an unlisted YouTube link), if Tyler set one. */
   video_url: string | null;
   video_label: string;
+  /** The platforms they can pick (PC only once it has a link, A81). */
+  platforms?: Platform[];
   /** The playtest NDA, or null when the season has none. Until `agreed_at` is set, the server holds back the intro,
    *  the Discord invite and every session they haven't already booked. */
   nda?: { text: string; version: string; agreed_at: string | null } | null;
