@@ -187,6 +187,29 @@ describe('the season page', () => {
     expect((call[1] as RequestInit).headers).toMatchObject({ Authorization: 'Bearer sess' });
   });
 
+  it("offers no Pick on a session that's already under way", async () => {
+    saveSession({ season: 'card-clash', token: 'sess' });
+    const started = { ...slot(2, 'session'), starts_at: new Date(Date.now() - 600_000).toISOString(), ends_at: new Date(Date.now() + 3_000_000).toISOString() };
+    mockApi([{ path: '/playtest/me', body: page({ require_welcome: false, welcome_slots: [], sessions: [started] }) }]);
+    renderAt('/playtest/card-clash', route);
+    expect(await screen.findByText('Under way')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pick' })).not.toBeInTheDocument();
+  });
+
+  it('tells first-time pickers their times come in one email (U38)', async () => {
+    saveSession({ season: 'card-clash', token: 'sess' });
+    const open = { require_welcome: false, welcome_slots: [], discord_invite_url: 'https://discord.gg/cardclash' };
+    mockApi([{ path: '/playtest/me', body: page({ ...open, me: { ...page().me, summary_pending: true } }) }]);
+    renderAt('/playtest/card-clash', route);
+    await userEvent.click(await screen.findByRole('button', { name: 'Pick' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText(
+        "Pick all the times you'd like. A few minutes after your last pick, we'll email them to you together, with calendar links, and a reminder with the Discord link 10 minutes before each one.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('shows the NDA first, and one tap opens the sessions', async () => {
     saveSession({ season: 'card-clash', token: 'sess' });
     const nda = { text: 'Keep it secret.\n\nYou agree not to:\n- Stream it.\n- Share it.', version: 'v1', agreed_at: null };

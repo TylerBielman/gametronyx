@@ -43,6 +43,8 @@ export interface SeasonPage {
     testflight_to?: string | null;
     /** True once their address has gone to the engineer. */
     testflight_listed?: boolean;
+    /** Their first round of picks is emailed together, a few minutes after the last one (U38). */
+    summary_pending?: boolean;
   };
   /** How to get the game, once they've agreed and booked (U37). `ready` is false until Tyler switches it on. */
   builds?: { ready: boolean; sections: BuildSection[] } | null;

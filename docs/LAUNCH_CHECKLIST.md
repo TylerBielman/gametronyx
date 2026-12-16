@@ -277,7 +277,7 @@ What players see and how it works is in DESIGN §17. It runs on Gametronyx's own
    1. Paste the Google Play testing link into **Android link**. Leave **PC link** empty: that keeps PC off, and you hand out PC builds yourself.
    2. Read the **iPhone: TestFlight steps** and change anything you like. Tap **Save**, then **Preview** to see all of it.
    3. **Send test** to yourself and tap the Android button in your inbox.
-   4. Tap **Switch on** once the Android link is in. Everyone already booked gets it within a minute; anyone who books later gets it 10 minutes after their first booking. (While it's off, nobody gets it, so an email saying "Android isn't ready yet" can't go out by mistake.)
+   4. Tap **Switch on** once the Android link is in. Everyone already booked gets it within a minute; anyone who books later gets the steps in their session summary, the one email listing their times (U38). (While it's off, nobody gets it, so an email saying "Android isn't ready yet" can't go out by mistake.)
 5. **iPhone · TestFlight**: type your engineer's email and tap **Save**. Lists go at 6am, 12pm, 4pm and 10pm Vancouver time, only when someone new has booked and given their Apple ID email; change the times on the same card. Let your engineer know to expect them: each has a CSV to import in App Store Connect (TestFlight → your external group → Testers → + → Import from CSV file). **Send … to the engineer now** sends the waiting ones straight away.
 6. **Add people**: paste the list.
 7. **Playtest email**: check the wording (the starting message says "phone or PC"; change it to phones if you haven't), **Preview**, **Send test** to yourself, tap both links in your inbox, then **Send to N people**.

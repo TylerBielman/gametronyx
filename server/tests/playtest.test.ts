@@ -76,6 +76,9 @@ async function agreeNda(session: string) {
   const { nda } = (await call('GET', `${S}/me`, session)).json() as { nda: { version: string } };
   return call('POST', `${S}/me/nda`, session, { version: nda.version });
 }
+/** Everyone on the list is past their first round, so each booking gets its own email again (U38). */
+const pastFirstRound = () => db.prepare('UPDATE pt_people SET booked_mail_at = ?').run(now().toISOString());
+
 async function slot(kind: 'welcome' | 'session', hoursAhead: number, capacity = 20) {
   const res = await call('POST', `${A}/slots`, 'tyler', {
     kind,
@@ -306,7 +309,14 @@ describe('booking', () => {
     const session = await signIn('a@example.test');
     expect((await call('GET', `${S}/me`, session)).json().discord_invite_url).toBe('https://discord.gg/cardclash');
     const booked = (await call('POST', `${S}/slots/${play}/book`, session)).json();
-    expect(booked.message).toBe("You're booked. We've emailed you the details.");
+    expect(booked.message).toBe("You're booked. Pick any others you'd like: we'll email you all your times together in a few minutes.");
+    expect(outbox('season_notice')).toHaveLength(0); // the first round goes in one summary (U38)
+    clock += 5 * 60_000;
+    playtest.queueSummaries();
+    expect(outbox('season_booked')).toHaveLength(1);
+    // After the summary, each new booking gets its own email.
+    const later = await slot('session', 96);
+    expect((await call('POST', `${S}/slots/${later}/book`, session)).json().message).toBe("You're booked. We've emailed you the details.");
     expect(outbox('season_notice')[0].subject).toBe("You're booked: Card Clash playtest session");
   });
 
@@ -316,6 +326,7 @@ describe('booking', () => {
     const w2 = await slot('welcome', 48);
     const play = await slot('session', 72);
     const session = await signIn('a@example.test');
+    pastFirstRound();
 
     const page = (await call('GET', `${S}/me`, session)).json();
     expect(page.discord_invite_url).toBeNull();
@@ -346,6 +357,7 @@ describe('booking', () => {
     const w = await slot('welcome', 24, 1);
     const a = await signIn('a@example.test');
     const b = await signIn('b@example.test');
+    pastFirstRound();
     await call('POST', `${S}/slots/${w}/book`, a);
     const waiting = (await call('POST', `${S}/slots/${w}/book`, b)).json();
     expect(waiting.slot.my_signup).toMatchObject({ status: 'waitlisted', position: 1 });
@@ -389,6 +401,7 @@ describe('booking', () => {
   it('booking emails give the reader\'s zone with its offset, and attach a UTC calendar file', async () => {
     const play = await slot('session', 30);
     const session = await signIn('a@example.test'); // signed in from America/Chicago
+    pastFirstRound();
     await call('POST', `${S}/slots/${play}/book`, session);
     const row = db.prepare(`SELECT text, attachments FROM pt_outbox WHERE kind = 'season_notice' ORDER BY id DESC LIMIT 1`).get() as {
       text: string;
@@ -431,28 +444,136 @@ describe('booking', () => {
   });
 });
 
+describe('the session summary (U38)', () => {
+  const ics = (row: OutRow) =>
+    (JSON.parse((db.prepare('SELECT attachments FROM pt_outbox WHERE id = ?').get(row.id) as { attachments: string }).attachments) as {
+      filename: string;
+      content: string;
+    }[]).map((f) => ({ filename: f.filename, text: Buffer.from(f.content, 'base64').toString() }));
+
+  it('emails the first round once, 5 minutes after the last pick: every time, a calendar link and file each, and the waitlist', async () => {
+    await call('PATCH', A, 'tyler', { discord_invite: 'https://discord.gg/cardclash' });
+    const [one, two, full] = [await slot('session', 72), await slot('session', 96), await slot('session', 48, 1)];
+    const other = await signIn('b@example.test');
+    pastFirstRound();
+    await call('POST', `${S}/slots/${full}/book`, other);
+    const session = await signIn('a@example.test'); // America/Chicago
+    expect((await call('GET', `${S}/me`, session)).json().me.summary_pending).toBe(true);
+
+    await call('POST', `${S}/slots/${two}/book`, session);
+    await call('POST', `${S}/slots/${one}/book`, session);
+    expect((await call('POST', `${S}/slots/${full}/book`, session)).json().message).toBe("That time is full. You're #1 on the waitlist.");
+    clock += 3 * 60_000;
+    await call('DELETE', `${S}/slots/${one}/book`, session); // changing their mind restarts the wait
+    await call('POST', `${S}/slots/${one}/book`, session);
+    clock += 4 * 60_000;
+    expect(playtest.queueSummaries()).toBe(0);
+    clock += 60_000;
+    expect(playtest.queueSummaries()).toBe(1);
+    expect(playtest.queueSummaries()).toBe(0);
+
+    const mails = outbox().filter((r) => r.to_email === 'a@example.test' && r.kind !== 'season_nda' && r.kind !== 'signin_link');
+    expect(mails.map((r) => r.kind)).toEqual(['season_booked']);
+    const [mail] = mails;
+    expect(mail).toMatchObject({ subject: "You're booked: 2 Card Clash playtest sessions", bulk: 0 });
+    expect(mail.text).toContain('Discord: https://discord.gg/cardclash');
+    // Soonest first, in the reader's zone; the waitlisted time listed apart, without a calendar file.
+    expect(mail.text.indexOf('Tuesday, December 8 at 6:00 AM CST')).toBeLessThan(mail.text.indexOf('Wednesday, December 9 at 6:00 AM CST'));
+    expect(mail.text).toMatch(/On the waitlist[^\n]*\nMonday, December 7 at 6:00 AM CST \(UTC\u22126\), 60 minutes \(#1 in line\)/);
+    expect(mail.text.match(/Add to Google Calendar: https:\/\/calendar\.google\.com/g)).toHaveLength(2);
+    expect(mail.html).toContain('Join the Discord');
+    const files = ics(mail);
+    expect(files.map((f) => f.filename)).toEqual(['card-clash-session-1.ics', 'card-clash-session-2.ics']);
+    expect(files[0].text).toContain('DTSTART:20261208T120000Z');
+    expect((await call('GET', `${S}/me`, session)).json().me.summary_pending).toBe(false);
+
+    // Later changes are emailed one at a time, and a time change updates the same calendar event.
+    await call('PATCH', `${A}/slots/${one}`, 'tyler', { starts_at: new Date(clock + 80 * 3_600_000).toISOString() });
+    const moved = outbox('season_notice').filter((r) => r.to_email === 'a@example.test').at(-1)!;
+    expect(moved.subject).toBe('Time changed: Card Clash playtest session');
+    expect(ics(moved)[0].text.match(/UID:(.*)/)![1]).toBe(files[0].text.match(/UID:(.*)/)![1]);
+  });
+
+  it('goes straight away when a time they picked starts within 20 minutes', async () => {
+    const soon = await slot('session', 0.3); // 18 minutes away
+    const session = await signIn('a@example.test');
+    await call('POST', `${S}/slots/${soon}/book`, session);
+    expect(playtest.queueSummaries()).toBe(1);
+  });
+
+  it('sends nothing if they cancel everything before it goes, and starts over when they pick again', async () => {
+    const play = await slot('session', 72);
+    const session = await signIn('a@example.test');
+    await call('POST', `${S}/slots/${play}/book`, session);
+    await call('DELETE', `${S}/slots/${play}/book`, session);
+    clock += 10 * 60_000;
+    expect(playtest.queueSummaries()).toBe(0);
+    expect(outbox('season_booked')).toHaveLength(0);
+    await call('POST', `${S}/slots/${play}/book`, session);
+    clock += 5 * 60_000;
+    expect(playtest.queueSummaries()).toBe(1);
+    expect(outbox('season_booked')[0].subject).toBe("You're booked: 1 Card Clash playtest session");
+  });
+
+  it('a seat that opens during the first round shows in the summary instead of its own email', async () => {
+    const full = await slot('session', 72, 1);
+    const first = await signIn('b@example.test');
+    pastFirstRound();
+    await call('POST', `${S}/slots/${full}/book`, first);
+    const session = await signIn('a@example.test');
+    await call('POST', `${S}/slots/${full}/book`, session);
+    await call('DELETE', `${S}/slots/${full}/book`, first);
+    expect(outbox('season_notice').filter((r) => r.to_email === 'a@example.test')).toHaveLength(0);
+    clock += 5 * 60_000;
+    playtest.queueSummaries();
+    expect(outbox('season_booked')[0].subject).toBe("You're booked: 1 Card Clash playtest session");
+    expect(outbox('season_booked')[0].text).not.toContain('waitlist');
+  });
+
+  it('only waitlisted: says so, with no calendar file', async () => {
+    const full = await slot('session', 72, 1);
+    const first = await signIn('b@example.test');
+    pastFirstRound();
+    await call('POST', `${S}/slots/${full}/book`, first);
+    const session = await signIn('a@example.test');
+    await call('POST', `${S}/slots/${full}/book`, session);
+    clock += 5 * 60_000;
+    playtest.queueSummaries();
+    const [mail] = outbox('season_booked');
+    expect(mail.subject).toBe("You're on the waitlist: Card Clash playtest");
+    expect(db.prepare('SELECT attachments FROM pt_outbox WHERE id = ?').get(mail.id)).toEqual({ attachments: null });
+  });
+});
+
 describe('getting the build (U37)', () => {
   const builds = { builds_on: true, android_url: 'https://example.test/cc.apk', pc_url: 'https://example.test/cc-pc.zip' };
   const tick = () => {
+    playtest.queueSummaries();
     playtest.queueBuilds();
     playtest.queueTestflight();
   };
 
-  it('sends one build email 10 minutes after the first booking, with sections for the platforms they picked', async () => {
+  it('folds the steps into the session summary, with sections for the platforms they picked (U38)', async () => {
     await call('PATCH', A, 'tyler', builds);
     const [one, two] = [await slot('session', 72), await slot('session', 96)];
     const session = await signIn('a@example.test');
     await call('PUT', `${S}/me`, session, { platforms: ['iphone', 'pc'], testflight_to: 'a@example.test' });
     await call('POST', `${S}/slots/${one}/book`, session);
+    clock += 4 * 60_000;
     await call('POST', `${S}/slots/${two}/book`, session);
+    clock += 4 * 60_000; // 8 minutes after the first pick, 4 after the last
     tick();
-    expect(outbox('season_builds')).toHaveLength(0);
+    expect(outbox('season_booked')).toHaveLength(0);
+    clock += 60_000;
+    tick();
     clock += 10 * 60_000;
     tick();
-    tick();
-    const [mail] = outbox('season_builds');
-    expect(outbox('season_builds')).toHaveLength(1);
-    expect(mail.bulk).toBe(1);
+    const [mail] = outbox('season_booked');
+    expect(outbox('season_booked')).toHaveLength(1);
+    expect(outbox('season_builds')).toHaveLength(0);
+    expect(mail.bulk).toBe(0);
+    expect(mail.subject).toBe("You're booked: 2 Card Clash playtest sessions");
+    expect(mail.text).toContain('== Get Card Clash ==');
     expect(mail.text).toContain('== iPhone (TestFlight) ==');
     expect(mail.text).toContain('install TestFlight from the App Store');
     expect(mail.text).toContain('Your TestFlight invite goes to a@example.test, your Apple ID email');
@@ -473,7 +594,7 @@ describe('getting the build (U37)', () => {
     await call('POST', `${S}/slots/${play}/book`, session);
     clock += 10 * 60_000;
     tick();
-    const [mail] = outbox('season_builds');
+    const [mail] = outbox('season_booked');
     expect(mail.text).toContain('== iPhone (TestFlight) ==');
     expect(mail.text).toContain('== Android ==');
     expect(mail.text).not.toContain('PC');
@@ -491,6 +612,7 @@ describe('getting the build (U37)', () => {
     clock += 60 * 60_000;
     tick();
     expect(outbox('season_builds')).toHaveLength(0);
+    expect(outbox('season_booked')[0].text).not.toContain('TestFlight'); // the summary went while it was off
     await call('PATCH', A, 'tyler', builds);
     tick();
     expect(outbox('season_builds').map((r) => r.to_email)).toEqual(['a@example.test']);

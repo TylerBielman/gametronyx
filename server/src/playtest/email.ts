@@ -179,6 +179,48 @@ export interface BuildSection {
   extra?: string;
 }
 
+const para = (text: string, style = 'margin:0 0 16px;font-size:16px;line-height:1.5;color:#262521') =>
+  `<p style="${style}">${escape(text).replace(/\n/g, '<br>')}</p>`;
+const smallPara = (html: string) => `<p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#57524a">${html}</p>`;
+
+function redButton(label: string, url: string, size = 17) {
+  return (
+    '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 14px"><tr><td align="center" bgcolor="#bf3a1b" style="border-radius:8px">' +
+    `<a href="${escape(url)}" style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:${size}px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:8px">${escape(label)}</a></td></tr></table>`
+  );
+}
+
+/** The card every richer email sits in: the wordmark, a heading, then `inner` (trusted HTML). */
+function cardHtml(heading: string, inner: string): string {
+  return (
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>' +
+    '<body style="margin:0;padding:0;background:#e6e0cf">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#e6e0cf"><tr><td align="center" style="padding:24px 12px">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#f1ecdf;border:1px solid #a9a18b;border-radius:10px">' +
+    '<tr><td style="padding:28px 24px 12px;font-family:Arial,Helvetica,sans-serif">' +
+    '<p style="margin:0 0 18px;font-size:12px;letter-spacing:2px;color:#57524a">GAMETRONYX</p>' +
+    `<h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#262521">${escape(heading)}</h1>` +
+    inner +
+    '</td></tr></table></td></tr></table></body></html>'
+  );
+}
+
+const boxHtml = (inner: string) =>
+  `<div style="margin:0 0 20px;padding:16px;border:1px solid #a9a18b;border-radius:8px;background:#e6e0cf">${inner}</div>`;
+
+const sectionHtml = (s: BuildSection) =>
+  boxHtml(
+    `<h2 style="margin:0 0 10px;font-size:19px;color:#262521">${escape(s.title)}</h2>` +
+      (s.button ? redButton(s.button.label, s.button.url) : '') +
+      paragraphs(s.body).map((x) => para(x, 'margin:0 0 10px;font-size:15px;line-height:1.5;color:#262521')).join('') +
+      (s.extra ? para(s.extra, 'margin:0;font-size:15px;line-height:1.5;color:#262521;font-weight:bold') : ''),
+  );
+
+const sectionText = (s: BuildSection) =>
+  [`== ${s.title} ==`, s.button ? `${s.button.label}: ${s.button.url}` : '', s.body.trim(), s.extra ?? ''].filter(Boolean).join('\n\n');
+
+const NDA_FOOTER = "Please keep these links and the game to yourself: they're covered by the playtest NDA.";
+
 /** The build email (U37): Tyler's intro, then one section per platform with its own button and steps. */
 export function buildMail(m: {
   to: string;
@@ -189,42 +231,104 @@ export function buildMail(m: {
   sections: BuildSection[];
   pageUrl: string;
 }): Mail {
-  const p = (text: string, style = 'margin:0 0 12px;font-size:16px;line-height:1.5;color:#262521') =>
-    `<p style="${style}">${escape(text).replace(/\n/g, '<br>')}</p>`;
-  const sectionHtml = (s: BuildSection) =>
-    '<div style="margin:0 0 20px;padding:16px;border:1px solid #a9a18b;border-radius:8px;background:#e6e0cf">' +
-    `<h2 style="margin:0 0 10px;font-size:19px;color:#262521">${escape(s.title)}</h2>` +
-    (s.button
-      ? '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 14px"><tr><td align="center" bgcolor="#bf3a1b" style="border-radius:8px">' +
-        `<a href="${escape(s.button.url)}" style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:8px">${escape(s.button.label)}</a></td></tr></table>`
-      : '') +
-    paragraphs(s.body).map((x) => p(x, 'margin:0 0 10px;font-size:15px;line-height:1.5;color:#262521')).join('') +
-    (s.extra ? p(s.extra, 'margin:0;font-size:15px;line-height:1.5;color:#262521;font-weight:bold') : '') +
-    '</div>';
-  const footer = [
-    "Please keep these links and the game to yourself: they're covered by the playtest NDA.",
-    `Your sessions and these steps are always on the season page: ${m.pageUrl}`,
-  ];
-  const html =
-    '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>' +
-    '<body style="margin:0;padding:0;background:#e6e0cf">' +
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#e6e0cf"><tr><td align="center" style="padding:24px 12px">' +
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#f1ecdf;border:1px solid #a9a18b;border-radius:10px">' +
-    '<tr><td style="padding:28px 24px 12px;font-family:Arial,Helvetica,sans-serif">' +
-    '<p style="margin:0 0 18px;font-size:12px;letter-spacing:2px;color:#57524a">GAMETRONYX</p>' +
-    `<h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#262521">${escape(m.heading)}</h1>` +
-    [greeting(m.name), ...paragraphs(m.body)].map((x) => p(x, 'margin:0 0 16px;font-size:16px;line-height:1.5;color:#262521')).join('') +
-    m.sections.map(sectionHtml).join('') +
-    `<p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#57524a">${escape(footer[0])}</p>` +
-    `<p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#57524a">Your sessions and these steps are always on <a href="${escape(m.pageUrl)}" style="color:#57524a">the season page</a>.</p>` +
-    '</td></tr></table></td></tr></table></body></html>';
+  const html = cardHtml(
+    m.heading,
+    [greeting(m.name), ...paragraphs(m.body)].map((x) => para(x)).join('') +
+      m.sections.map(sectionHtml).join('') +
+      smallPara(escape(NDA_FOOTER)) +
+      smallPara(`Your sessions and these steps are always on <a href="${escape(m.pageUrl)}" style="color:#57524a">the season page</a>.`),
+  );
   const text =
     `${greeting(m.name)}\n\n${m.body.trim()}\n\n` +
-    m.sections
-      .map((s) => [`== ${s.title} ==`, s.button ? `${s.button.label}: ${s.button.url}` : '', s.body.trim(), s.extra ?? ''].filter(Boolean).join('\n\n'))
-      .join('\n\n') +
-    `\n\n${footer.join('\n')}${SIGNATURE}`;
+    m.sections.map(sectionText).join('\n\n') +
+    `\n\n${NDA_FOOTER}\nYour sessions and these steps are always on the season page: ${m.pageUrl}${SIGNATURE}`;
   return { to: m.to, subject: m.subject, text, html };
+}
+
+/** One booked (or waitlisted) time in the session summary. */
+export interface BookedTime {
+  /** "Saturday, December 19 at 7:00 PM PDT (UTC−7)". */
+  when: string;
+  minutes: number;
+  /** Only when it isn't a plain play session (the old Discord welcome). */
+  title?: string | null;
+  /** Booked times: an Add to Google Calendar link. */
+  calendarUrl?: string | null;
+  /** Waitlisted times: their place in line. */
+  position?: number | null;
+}
+
+/** The session summary (U38): every time someone picked in their first round, in one email, with a calendar link
+ *  for each and the build steps folded in when the build email is on. */
+export function bookedMail(m: {
+  to: string;
+  name: string | null;
+  game: string;
+  booked: BookedTime[];
+  waitlisted: BookedTime[];
+  discord: string | null;
+  reminders: boolean;
+  pageUrl: string;
+  build: { heading: string; body: string; sections: BuildSection[] } | null;
+  attachments: Attachment[];
+}): Mail {
+  const n = m.booked.length;
+  const sessions = (k: number) => (k === 1 ? 'session' : 'sessions');
+  const subject = n
+    ? `You're booked: ${n} ${m.game} playtest ${sessions(n)}`
+    : `You're on the waitlist: ${m.game} playtest`;
+  const lead = n
+    ? `You're booked for ${n} ${m.game} playtest ${sessions(n)}. Every session is on Discord.`
+    : `Those times are full, so you're on the waitlist. We'll email you if a seat opens.`;
+  const timeLine = (t: BookedTime) => `${t.title ? `${t.title}: ` : ''}${t.when}, ${t.minutes} minutes`;
+  const after = [
+    n ? (m.attachments.length > 1 ? 'The attached calendar files add each session to your calendar.' : 'The attached calendar file adds it to your calendar.') : '',
+    n && m.reminders ? `We'll also email you a reminder 10 minutes before each one.` : '',
+  ].filter(Boolean).join(' ');
+
+  const text = [
+    greeting(m.name),
+    lead,
+    m.discord ? `Discord: ${m.discord}` : '',
+    m.booked.map((t) => `${timeLine(t)}\nAdd to Google Calendar: ${t.calendarUrl}`).join('\n\n'),
+    m.waitlisted.length
+      ? `On the waitlist (we'll email you if a seat opens):\n${m.waitlisted.map((t) => `${timeLine(t)} (#${t.position} in line)`).join('\n')}`
+      : '',
+    after,
+    `Change or cancel: ${m.pageUrl}`,
+    m.build ? [`== ${m.build.heading} ==`, m.build.body.trim(), ...m.build.sections.map(sectionText), NDA_FOOTER].filter(Boolean).join('\n\n') : '',
+  ].filter(Boolean).join('\n\n') + SIGNATURE;
+
+  const timeHtml = (t: BookedTime, waiting: boolean) =>
+    '<div style="margin:0 0 10px;padding:12px 14px;border:1px solid #a9a18b;border-radius:8px;background:#f8f5ec">' +
+    (t.title ? para(t.title, 'margin:0 0 2px;font-size:13px;line-height:1.4;color:#57524a') : '') +
+    para(t.when, 'margin:0 0 2px;font-size:16px;line-height:1.4;color:#262521;font-weight:bold') +
+    para(`${t.minutes} minutes${waiting ? ` · #${t.position} on the waitlist` : ''}`, 'margin:0;font-size:14px;line-height:1.4;color:#57524a') +
+    (t.calendarUrl
+      ? `<p style="margin:8px 0 0;font-size:14px"><a href="${escape(t.calendarUrl)}" style="color:#bf3a1b;font-weight:bold">Add to Google Calendar</a></p>`
+      : '') +
+    '</div>';
+  const html = cardHtml(
+    n ? `Your ${m.game} sessions` : `You're on the waitlist`,
+    para(greeting(m.name)) +
+      para(lead) +
+      (m.discord ? redButton('Join the Discord', m.discord) : '') +
+      m.booked.map((t) => timeHtml(t, false)).join('') +
+      (m.waitlisted.length
+        ? para("On the waitlist (we'll email you if a seat opens):", 'margin:16px 0 8px;font-size:15px;line-height:1.5;color:#262521;font-weight:bold') +
+          m.waitlisted.map((t) => timeHtml(t, true)).join('')
+        : '') +
+      (after ? para(after, 'margin:12px 0 16px;font-size:15px;line-height:1.5;color:#262521') : '') +
+      para('Change or cancel any time on the season page.', 'margin:0 0 8px;font-size:15px;line-height:1.5;color:#262521') +
+      `<p style="margin:0 0 24px;font-size:15px"><a href="${escape(m.pageUrl)}" style="color:#bf3a1b;font-weight:bold">Open the season page</a></p>` +
+      (m.build
+        ? `<h2 style="margin:8px 0 12px;font-size:21px;color:#262521">${escape(m.build.heading)}</h2>` +
+          paragraphs(m.build.body).map((x) => para(x)).join('') +
+          m.build.sections.map(sectionHtml).join('') +
+          smallPara(escape(NDA_FOOTER))
+        : ''),
+  );
+  return { to: m.to, subject, text, html, attachments: m.attachments };
 }
 
 /** One CSV row, quoted where needed. */
@@ -246,7 +350,7 @@ const icsStamp = (iso: string) => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, ''
 
 /** A one-event calendar file in UTC, so Apple Calendar, Outlook and Google all place it in the reader's own zone.
  *  `sequence` goes up when the time changes, so calendars update the event rather than add a second one. */
-export function icsEvent(e: { uid: string; start: string; end: string; title: string; description: string; url: string; now: string; sequence: number; cancelled?: boolean }): Attachment {
+export function icsEvent(e: { uid: string; start: string; end: string; title: string; description: string; url: string; now: string; sequence: number; cancelled?: boolean; filename?: string }): Attachment {
   const lines = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Gametronyx//Playtest//EN', 'CALSCALE:GREGORIAN',
     `METHOD:${e.cancelled ? 'CANCEL' : 'PUBLISH'}`,
@@ -257,7 +361,7 @@ export function icsEvent(e: { uid: string; start: string; end: string; title: st
     `STATUS:${e.cancelled ? 'CANCELLED' : 'CONFIRMED'}`,
     'END:VEVENT', 'END:VCALENDAR', '',
   ];
-  return { filename: 'card-clash-session.ics', content: Buffer.from(lines.join('\r\n')).toString('base64'), content_type: 'text/calendar' };
+  return { filename: e.filename ?? 'card-clash-session.ics', content: Buffer.from(lines.join('\r\n')).toString('base64'), content_type: 'text/calendar' };
 }
 
 // --- outbox --------------------------------------------------------------------------------------------------
