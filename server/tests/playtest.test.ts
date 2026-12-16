@@ -442,7 +442,7 @@ describe('getting the build (U37)', () => {
     await call('PATCH', A, 'tyler', builds);
     const [one, two] = [await slot('session', 72), await slot('session', 96)];
     const session = await signIn('a@example.test');
-    await call('PUT', `${S}/me`, session, { platforms: ['iphone', 'pc'] });
+    await call('PUT', `${S}/me`, session, { platforms: ['iphone', 'pc'], testflight_to: 'a@example.test' });
     await call('POST', `${S}/slots/${one}/book`, session);
     await call('POST', `${S}/slots/${two}/book`, session);
     tick();
@@ -455,7 +455,7 @@ describe('getting the build (U37)', () => {
     expect(mail.bulk).toBe(1);
     expect(mail.text).toContain('== iPhone (TestFlight) ==');
     expect(mail.text).toContain('install TestFlight from the App Store');
-    expect(mail.text).toContain('Your TestFlight invite goes to a@example.test');
+    expect(mail.text).toContain('Your TestFlight invite goes to a@example.test, your Apple ID email');
     expect(mail.text).toContain('Download for PC: https://example.test/cc-pc.zip');
     expect(mail.text).not.toContain('Android');
     expect(mail.html).toContain('tap Accept, then Install');
@@ -505,9 +505,11 @@ describe('getting the build (U37)', () => {
     await addPeople('Riley Q <riley@example.test>', true);
     const riley = await signIn('riley@example.test');
     await call('PUT', `${S}/me`, riley, { platforms: ['iphone'] });
-    tick();
-    expect(outbox('season_testflight')).toHaveLength(0); // not booked yet
     await call('POST', `${S}/slots/${play}/book`, riley);
+    tick();
+    expect(outbox('season_testflight')).toHaveLength(0); // ticking iPhone fills in no address (A82)
+    expect((await call('GET', `${S}/me`, riley)).json().me.testflight_to).toBeNull();
+    await call('PUT', `${S}/me`, riley, { testflight_to: 'riley@example.test' });
     tick();
     const [first] = outbox('season_testflight');
     expect(first.to_email).toBe('eng@example.test');
@@ -516,7 +518,7 @@ describe('getting the build (U37)', () => {
     expect(Buffer.from(csv[0].content, 'base64').toString()).toBe('Riley,Q,riley@example.test\r\n');
 
     const sam = await signIn('sam@example.test');
-    await call('PUT', `${S}/me`, sam, { platforms: ['iphone'] });
+    await call('PUT', `${S}/me`, sam, { platforms: ['iphone'], testflight_to: 'sam@example.test' });
     await call('POST', `${S}/slots/${play}/book`, sam);
     await call('PUT', `${S}/me`, riley, { testflight_to: 'riley.apple@example.test' });
     tick();
