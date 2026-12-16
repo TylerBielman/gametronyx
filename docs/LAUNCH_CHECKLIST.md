@@ -271,11 +271,17 @@ A season started this way is undone by the next deploy unless `server/seasons.js
 What players see and how it works is in DESIGN §17. It runs on Gametronyx's own server and went live by itself when the PR merged: no SSH, no deploy step, no key to paste (it reuses the Resend key the accounts server already has). Steps for you, all in **Admin → Card Clash**:
 
 1. Upload the explainer video to YouTube as **Unlisted** and copy its link.
-2. **Season page**: paste the video link, the permanent Discord invite (Discord server → Invite People → Edit invite link → Expire after: Never), check the dates and pitch, and write the intro (how players get the build). **Save season page**.
+2. **Season page**: paste the video link, the permanent Discord invite (Discord server → Invite People → Edit invite link → Expire after: Never), check the dates and pitch, and write the intro (how players get the build). The starting pitch says "phone and PC": PC is off this season (A81), so change it to phones if you haven't. **Save season page**.
 3. **NDA**: read the wording and change anything you like. Players agree to it before they see the intro, Discord or sessions. Then **Sessions**: add each play session.
-4. **Add people**: paste the list.
-5. **Playtest email**: check the wording, **Preview**, **Send test** to yourself, tap both links in your inbox, then **Send to N people**.
-6. Watch the counts at the top, the People list (NDA agreed, platforms, Discord names, sessions booked) and **Who** on each session.
-7. After Jan 2: untick **Season open**.
+4. **Build email** (how players get the game, DESIGN §17.5):
+   1. Paste the Google Play testing link into **Android link**. Leave **PC link** empty: that keeps PC off, and you hand out PC builds yourself.
+   2. Read the **iPhone: TestFlight steps** and change anything you like. Tap **Save**, then **Preview** to see all of it.
+   3. **Send test** to yourself and tap the Android button in your inbox.
+   4. Tap **Switch on** once the Android link is in. Everyone already booked gets it within a minute; anyone who books later gets the steps in their session summary, the one email listing their times (U38). (While it's off, nobody gets it, so an email saying "Android isn't ready yet" can't go out by mistake.)
+5. **iPhone · TestFlight**: type your engineer's email and tap **Save**. Lists go at 6am, 12pm, 4pm and 10pm Vancouver time, only when someone new has booked and given their Apple ID email; change the times on the same card. Let your engineer know to expect them: each has a CSV to import in App Store Connect (TestFlight → your external group → Testers → + → Import from CSV file). **Send … to the engineer now** sends the waiting ones straight away.
+6. **Add people**: paste the list.
+7. **Playtest email**: check the wording (the starting message says "phone or PC"; change it to phones if you haven't), **Preview**, **Send test** to yourself, tap both links in your inbox, then **Send to N people**.
+8. Watch the counts at the top, the People list (NDA agreed, platforms, Discord names, sessions booked) and **Who** on each session.
+9. After Jan 2: untick **Season open**.
 
 If a red note at the top says email isn't switched on, the accounts server's `.env.production` has no `RESEND_API_KEY_GTX`; tell Claude.

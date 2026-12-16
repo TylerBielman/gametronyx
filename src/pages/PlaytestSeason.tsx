@@ -76,6 +76,9 @@ function SlotList({
                   Cancel
                 </button>
               </div>
+            ) : Date.parse(slot.starts_at) <= Date.now() ? (
+              // Still listed until it ends, for anyone running late, but too late to book.
+              <span className="text-sm font-semibold text-fg-3">Under way</span>
             ) : (
               <button
                 type="button"
@@ -303,7 +306,12 @@ function ConfirmSheet({
           <dd>{lengthLabel(slot.duration_min)} on Discord</dd>
         </div>
       </dl>
-      <p className="mb-6 text-sm text-fg-3">We'll email you the details{page.me.reminders ? ', and a reminder with the Discord link 10 minutes before' : ''}.</p>
+      <p className="mb-6 text-sm text-fg-3">
+        {page.me.summary_pending
+          ? "Pick all the times you'd like. A few minutes after your last pick, we'll email them to you together, with calendar links"
+          : "We'll email you the details"}
+        {page.me.reminders ? ', and a reminder with the Discord link 10 minutes before each one' : ''}.
+      </p>
       <div className="flex flex-wrap gap-3">
         <button type="button" className="btn primary flex-1" onClick={confirm} disabled={busy}>
           {busy ? 'Saving…' : slot.seats_left > 0 ? 'Confirm' : 'Join waitlist'}

@@ -347,7 +347,8 @@ function BuildsEditor({ season, onChanged }: { season: AdminSeason; onChanged: (
     <Panel className="mb-6">
       <h2 className="mb-1 font-display text-lg uppercase tracking-wide">Build email</h2>
       <p className="mb-4 text-sm text-fg-2">
-        How players get the game. Once it's on, each player gets it 10 minutes after their first booking, with a section for
+        How players get the game. Once it's on, it's part of each player's session summary, the one email listing the times they
+        picked (5 minutes after their last pick). Anyone whose summary went while it was off gets it on its own. It has a section for
         each platform they picked (every offered platform if they picked none; PC only once it has a link). The same steps show on their season page. iPhone players
         get the TestFlight steps; their addresses go to your engineer (below).
       </p>

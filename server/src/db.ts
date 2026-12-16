@@ -259,6 +259,16 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
       ALTER TABLE pt_seasons ADD COLUMN testflight_slot_at TEXT;
     `);
   },
+  // 9: one summary email for a tester's first round of picks instead of one per session (Tyler, 2026-12-16, U38).
+  // picked_at is their latest pick or cancel while it waits; booked_mail_at is when it went. Anyone who has booked
+  // before this already had an email per session, so they count as sent.
+  (db, now) => {
+    db.exec(`
+      ALTER TABLE pt_people ADD COLUMN picked_at TEXT;
+      ALTER TABLE pt_people ADD COLUMN booked_mail_at TEXT;
+    `);
+    db.prepare('UPDATE pt_people SET booked_mail_at = ? WHERE id IN (SELECT person_id FROM pt_signups)').run(now);
+  },
 ];
 
 /** The first TestFlight instructions (Tyler, 2026-12-15): editable in Admin → Card Clash → Builds. */

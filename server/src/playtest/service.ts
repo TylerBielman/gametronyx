@@ -4,8 +4,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db.js';
 import {
-  buildMail, bulkSentLastDay, csvRow, enqueue, groupMail, icsEvent, noticeMail, signinLinkMail, utcOffset,
-  type BuildSection, type Mail,
+  bookedMail, buildMail, bulkSentLastDay, csvRow, enqueue, groupMail, icsEvent, noticeMail, signinLinkMail, utcOffset,
+  type BookedTime, type BuildSection, type Mail,
 } from './email.js';
 
 export class PlaytestError extends Error {
@@ -85,6 +85,10 @@ export interface PersonRow {
   /** When they were last on a list sent to the engineer; cleared when the address changes. */
   testflight_listed_at: string | null;
   build_sent_at: string | null;
+  /** Their latest pick or cancel while the session summary waits (U38). */
+  picked_at: string | null;
+  /** When the session summary went; until then, their bookings send no email of their own. */
+  booked_mail_at: string | null;
   created_at: string;
 }
 
@@ -119,6 +123,10 @@ export const PLATFORMS = ['iphone', 'android', 'pc'] as const;
 export const REMINDER_MINUTES = 10;
 /** The build email waits this long after a first booking, so people can tick their platforms first (A75). */
 export const BUILD_DELAY_MINUTES = 10;
+/** The session summary goes this long after someone's last pick in their first round (Tyler, 2026-12-16, U38)... */
+export const SUMMARY_QUIET_MINUTES = 5;
+/** ...or straight away if a time they picked starts within this long (A84). */
+export const SUMMARY_SOON_MINUTES = 20;
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -348,7 +356,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     return `https://calendar.google.com/calendar/render?${q.toString()}`;
   }
 
-  function calendarFile(s: SeasonRow, p: PersonRow, slot: SlotRow, cancelled = false) {
+  function calendarFile(s: SeasonRow, p: PersonRow, slot: SlotRow, cancelled = false, filename?: string) {
     return icsEvent({
       uid: `pt-${slot.id}-${p.id}@gametronyx.com`,
       start: slot.starts_at,
@@ -360,6 +368,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       // Seconds since the slot was made: grows with every change, as calendars need.
       sequence: Math.max(0, Math.floor((now().getTime() - Date.parse(slot.created_at)) / 1000)),
       cancelled,
+      filename,
     });
   }
 
@@ -389,7 +398,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       if (!next) return;
       db.prepare(`UPDATE pt_signups SET status = 'confirmed', promoted_at = ? WHERE id = ?`).run(iso(), next.id);
       const p = personById(next.person_id);
-      if (p) notify(s, p, slot, `A seat opened: ${slotLabel(s, slot)}`, "Good news: a seat opened up and it's yours.");
+      // Still in their first round: the summary will show the seat as theirs.
+      if (p?.booked_mail_at) notify(s, p, slot, `A seat opened: ${slotLabel(s, slot)}`, "Good news: a seat opened up and it's yours.");
     }
   }
 
@@ -489,6 +499,57 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     db.prepare('UPDATE pt_seasons SET testflight_sent_at = ? WHERE slug = ?').run(iso(), s.slug);
   }
 
+  // --- the session summary (U38) ----------------------------------------------------------------------------
+
+  /** Their live bookings on times that haven't ended, soonest first. */
+  function liveBookings(personId: number) {
+    const cutoff = iso();
+    return (
+      db
+        .prepare(
+          `SELECT g.id AS signup_id, g.status AS signup_status, s.* FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
+           WHERE g.person_id = ? AND g.status IN ('confirmed', 'waitlisted') AND s.status != 'cancelled' ORDER BY s.starts_at, s.id`,
+        )
+        .all(personId) as unknown as (SlotRow & { signup_id: number; signup_status: SignupRow['status'] })[]
+    ).filter((slot) => endsAt(slot) > cutoff);
+  }
+
+  /** One email with every time from their first round, a calendar link and file for each booked one, and the build
+   *  steps when the build email is on (then it doesn't go separately). Null if they've nothing booked any more. */
+  function summaryFor(s: SeasonRow, p: PersonRow): { mail: Mail; withBuild: boolean } | null {
+    const all = liveBookings(p.id);
+    if (!all.length) return null;
+    const time = (slot: SlotRow & { signup_id: number }): BookedTime => ({
+      when: fmtWhen(slot, p.timezone),
+      minutes: slot.duration_min,
+      title: slot.kind === 'welcome' ? slotLabel(s, slot) : null,
+    });
+    const confirmed = all.filter((x) => x.signup_status === 'confirmed');
+    const waiting = all.filter((x) => x.signup_status === 'waitlisted');
+    const withBuild =
+      !!s.builds_on && !p.build_sent_at && !needsNda(s, p) && all.some((x) => x.kind === 'session');
+    const mail = bookedMail({
+      to: p.email,
+      name: p.name,
+      game: s.game_name,
+      booked: confirmed.map((slot) => ({ ...time(slot), calendarUrl: calendarUrl(s, slot) })),
+      waitlisted: waiting.map((slot) => {
+        const signup = db.prepare('SELECT * FROM pt_signups WHERE id = ?').get(slot.signup_id) as unknown as SignupRow;
+        return { ...time(slot), position: position(signup) };
+      }),
+      discord: discordFor(s, p),
+      reminders: !!p.reminders,
+      pageUrl: `${urls.site}/playtest/${s.slug}`,
+      build: withBuild
+        ? { heading: s.build_heading, body: s.build_body, sections: buildSections(s, splitPlatforms(p.platforms), p.testflight_to) }
+        : null,
+      attachments: confirmed.map((slot, i) =>
+        calendarFile(s, p, slot, false, confirmed.length > 1 ? `${s.slug}-session-${i + 1}.ics` : `${s.slug}-session.ics`),
+      ),
+    });
+    return { mail, withBuild };
+  }
+
   // --- what a playtester sees ----------------------------------------------------------------------------------
 
   function page(p: PersonRow) {
@@ -528,6 +589,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       me: {
         name: p.name, email: p.email, platforms: splitPlatforms(p.platforms), discord_name: p.discord_name, reminders: !!p.reminders,
         testflight_to: p.testflight_to, testflight_listed: !!p.testflight_listed_at,
+        // Their first round of picks is emailed together, a few minutes after the last one (U38).
+        summary_pending: !p.booked_mail_at,
       },
       // How to get the game: once they've agreed and booked. `ready` is false until Tyler switches the build email on.
       builds:
@@ -685,14 +748,19 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           slot.id, p.id, full ? 'waitlisted' : 'confirmed', iso(),
         );
         const label = slotLabel(s, slot);
-        if (full) notify(s, p, slot, `You're on the waitlist: ${label}`, "That time is full, so you're on the waitlist. We'll email you if a seat opens.", null);
+        // First round: no email per booking. They get one summary a few minutes after their last pick (U38).
+        const firstRound = !personById(p.id)?.booked_mail_at;
+        if (firstRound) db.prepare('UPDATE pt_people SET picked_at = ? WHERE id = ?').run(iso(), p.id);
+        else if (full) notify(s, p, slot, `You're on the waitlist: ${label}`, "That time is full, so you're on the waitlist. We'll email you if a seat opens.", null);
         else notify(s, p, slot, `You're booked: ${label}`, "You're booked. See you there!");
         const out = slotOut(s, slot, p.id);
         const message = full
           ? `That time is full. You're #${out.my_signup?.position} on the waitlist.`
           : slot.kind === 'welcome'
             ? 'Your welcome is booked. Now pick your play sessions.'
-            : "You're booked. We've emailed you the details.";
+            : firstRound
+              ? "You're booked. Pick any others you'd like: we'll email you all your times together in a few minutes."
+              : "You're booked. We've emailed you the details.";
         return { slot: out, message };
       });
     },
@@ -706,6 +774,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         if (slot.kind === 'welcome' && s.require_welcome && liveSessionCount(p.id) > 0)
           throw new PlaytestError(409, 'Pick another welcome time instead, or cancel your play sessions first.');
         cancelSignup(s, slot, signup);
+        // Still picking: the summary waits for them to settle.
+        if (!personById(p.id)?.booked_mail_at) db.prepare('UPDATE pt_people SET picked_at = ? WHERE id = ?').run(iso(), p.id);
         return page(personById(p.id)!);
       });
     },
@@ -1062,6 +1132,44 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       });
     },
 
+    /** Every 30 seconds: the session summary for people whose first round of picks has settled: 5 minutes since
+     *  their last pick or cancel, or sooner if a time they picked starts within 20 minutes (U38, A84). */
+    queueSummaries() {
+      const at = now().getTime();
+      const rows = db
+        .prepare(
+          `SELECT p.* FROM pt_people p JOIN pt_seasons s ON s.slug = p.season
+           WHERE s.status = 'active' AND p.booked_mail_at IS NULL AND p.picked_at IS NOT NULL AND (
+             p.picked_at <= ? OR EXISTS (
+               SELECT 1 FROM pt_signups g JOIN pt_slots t ON t.id = g.slot_id
+               WHERE g.person_id = p.id AND g.status IN ('confirmed', 'waitlisted') AND t.status = 'open' AND t.starts_at <= ?))
+           ORDER BY p.id`,
+        )
+        .all(
+          new Date(at - SUMMARY_QUIET_MINUTES * 60_000).toISOString(),
+          new Date(at + SUMMARY_SOON_MINUTES * 60_000).toISOString(),
+        ) as unknown as PersonRow[];
+      let queued = 0;
+      for (const row of rows) {
+        tx(() => {
+          const p = personById(row.id);
+          if (!p || p.booked_mail_at) return;
+          const s = season(p.season);
+          const summary = summaryFor(s, p);
+          if (!summary) {
+            // They cancelled everything: wait for their next pick.
+            db.prepare('UPDATE pt_people SET picked_at = NULL WHERE id = ?').run(p.id);
+            return;
+          }
+          enqueue(db, summary.mail, 'season_booked', iso());
+          db.prepare('UPDATE pt_people SET booked_mail_at = ? WHERE id = ?').run(iso(), p.id);
+          if (summary.withBuild) db.prepare('UPDATE pt_people SET build_sent_at = ? WHERE id = ?').run(iso(), p.id);
+          queued++;
+        });
+      }
+      return queued;
+    },
+
     /** Every 30 seconds: the build email for people whose first booking is at least 10 minutes old, once each, when
      *  the season's build email is on. Someone who hasn't agreed to the NDA waits until they do. */
     queueBuilds() {
@@ -1069,7 +1177,9 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       const rows = db
         .prepare(
           `SELECT p.* FROM pt_people p JOIN pt_seasons s ON s.slug = p.season
-           WHERE s.status = 'active' AND s.builds_on = 1 AND p.build_sent_at IS NULL AND EXISTS (
+           WHERE s.status = 'active' AND s.builds_on = 1 AND p.build_sent_at IS NULL
+             -- Still in their first round: the steps go in the session summary instead (U38).
+             AND p.booked_mail_at IS NOT NULL AND EXISTS (
              SELECT 1 FROM pt_signups g JOIN pt_slots t ON t.id = g.slot_id
              WHERE g.person_id = p.id AND t.kind = 'session' AND t.status != 'cancelled'
                AND g.status IN ('confirmed', 'waitlisted') AND g.created_at <= ?)
