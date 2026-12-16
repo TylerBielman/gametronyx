@@ -447,10 +447,25 @@ function BuildsEditor({ season, onChanged }: { season: AdminSeason; onChanged: (
 
 const csvCell = (c: string) => (/[",\r\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
 
+/** "06:00,12:00,16:30" → "6am, 12pm, 4:30pm". */
+function clockTimes(times: string): string {
+  return times
+    .split(',')
+    .filter(Boolean)
+    .map((t) => {
+      const [h, m] = t.split(':').map(Number);
+      return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h < 12 ? 'am' : 'pm'}`;
+    })
+    .join(', ');
+}
+
 function Testflight({ season, version, onChanged }: { season: AdminSeason; version: number; onChanged: () => void }) {
   const { data, reload, token } = useAdmin((t) => seasonAdmin.testflight(t, SLUG), [version]);
   const { busy, note, run } = useAction();
   const [engineer, setEngineer] = useState(season.testflight_engineer ?? '');
+  const savedTimes = clockTimes(season.testflight_times ?? '06:00,12:00,16:00,22:00');
+  const [times, setTimes] = useState(savedTimes);
+  const zone = (season.testflight_tz ?? 'America/Vancouver').split('/').pop()!.replace(/_/g, ' ');
   const ready = (data ?? []).filter((r) => r.booked && r.nda_agreed && r.testflight_to);
   const due = season.stats.testflight_due;
 
@@ -474,9 +489,9 @@ function Testflight({ season, version, onChanged }: { season: AdminSeason; versi
     <Panel className="mb-6">
       <h2 className="mb-1 font-display text-lg uppercase tracking-wide">iPhone · TestFlight</h2>
       <p className="mb-4 text-sm text-fg-2">
-        iPhone players enter their Apple ID email on the season page. Once they've booked, your engineer
-        gets them by email, at most once a day, with a CSV to import in App Store Connect (TestFlight → external group →
-        Testers → + → Import from CSV). Apple then emails each player the invite.
+        iPhone players enter their Apple ID email on the season page. Once they've booked, your engineer gets them by
+        email at the next send time, only when there's someone new, with a CSV to import in App Store Connect (TestFlight →
+        external group → Testers → + → Import from CSV). Apple then emails each player the invite.
       </p>
       {note && note.text && <Notice tone={note.tone}>{note.text}</Notice>}
       <form
@@ -494,6 +509,25 @@ function Testflight({ season, version, onChanged }: { season: AdminSeason; versi
           <Field label="Engineer's email" type="email" value={engineer} onChange={(e) => setEngineer(e.target.value)} />
         </div>
         <button type="submit" className="btn ghost mb-4" disabled={busy || engineer.trim() === (season.testflight_engineer ?? '')}>
+          Save
+        </button>
+      </form>
+      <form
+        className="mb-4 flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!token) return;
+          void run(async () => {
+            const saved = await seasonAdmin.update(token, SLUG, { testflight_times: times });
+            setTimes(clockTimes(saved.testflight_times ?? ''));
+            onChanged();
+          }, 'Saved the send times.');
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <Field label={`Send times (${zone} time)`} value={times} onChange={(e) => setTimes(e.target.value)} />
+        </div>
+        <button type="submit" className="btn ghost mb-4" disabled={busy || times.trim() === savedTimes}>
           Save
         </button>
       </form>
