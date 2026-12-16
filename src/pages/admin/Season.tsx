@@ -474,7 +474,7 @@ function Testflight({ season, version, onChanged }: { season: AdminSeason; versi
     <Panel className="mb-6">
       <h2 className="mb-1 font-display text-lg uppercase tracking-wide">iPhone · TestFlight</h2>
       <p className="mb-4 text-sm text-fg-2">
-        iPhone players give the address for their TestFlight invite on the season page. Once they've booked, your engineer
+        iPhone players enter their Apple ID email on the season page. Once they've booked, your engineer
         gets them by email, at most once a day, with a CSV to import in App Store Connect (TestFlight → external group →
         Testers → + → Import from CSV). Apple then emails each player the invite.
       </p>
@@ -528,13 +528,15 @@ function Testflight({ season, version, onChanged }: { season: AdminSeason; versi
               <strong className="break-all">{r.testflight_to ?? r.email}</strong>
               {r.name && <span className="text-fg-3"> · {r.name}</span>}
               <span className="block text-fg-2">
-                {!r.nda_agreed
-                  ? 'NDA not agreed'
-                  : !r.booked
-                    ? 'not booked yet'
-                    : r.listed_at
-                      ? `sent to engineer ${new Date(r.listed_at).toLocaleDateString()}`
-                      : 'waiting for the next list'}
+                {!r.testflight_to
+                  ? 'no Apple ID email yet'
+                  : !r.nda_agreed
+                    ? 'NDA not agreed'
+                    : !r.booked
+                      ? 'not booked yet'
+                      : r.listed_at
+                        ? `sent to engineer ${new Date(r.listed_at).toLocaleDateString()}`
+                        : 'waiting for the next list'}
               </span>
             </li>
           ))}

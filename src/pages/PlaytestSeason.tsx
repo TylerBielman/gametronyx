@@ -96,7 +96,7 @@ function SlotList({
 function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: string; onSaved: (p: SeasonPage) => void }) {
   const [platforms, setPlatforms] = useState<Platform[]>(page.me.platforms);
   const [discord, setDiscord] = useState(page.me.discord_name ?? '');
-  const [tfTo, setTfTo] = useState(page.me.testflight_to ?? page.me.email);
+  const [tfTo, setTfTo] = useState(page.me.testflight_to ?? '');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,11 +153,11 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
           }}
         >
           <label htmlFor="testflight-to" className="mb-2 block font-display text-xs uppercase tracking-widest text-fg-2">
-            Email for your TestFlight invite
+            Your Apple ID email (for TestFlight)
           </label>
           <p className="mb-2 text-sm text-fg-2">
-            The iPhone version comes through Apple's TestFlight app. We add this address as a tester and Apple emails you an
-            invite here, usually within a day.
+            The iPhone version comes through Apple's TestFlight app. Enter the email of the Apple ID on your iPhone: we add it
+            as a tester and Apple emails you an invite there, usually within a day.
           </p>
           <div className="flex flex-wrap items-end gap-2">
             <input
@@ -167,6 +167,8 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
               value={tfTo}
               maxLength={254}
               autoCapitalize="none"
+              autoComplete="email"
+              placeholder="you@icloud.com"
               spellCheck={false}
               onChange={(e) => {
                 setTfTo(e.target.value);
@@ -178,6 +180,9 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
               Save
             </button>
           </div>
+          {!page.me.testflight_to && (
+            <p className="mt-2 text-sm text-amber">Not saved yet. We can't add you to TestFlight until you save it.</p>
+          )}
           {page.me.testflight_listed && (
             <p className="mt-2 text-sm text-ok">Sent to the team. Watch for an email from TestFlight.</p>
           )}

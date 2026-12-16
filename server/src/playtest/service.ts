@@ -422,8 +422,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           body: s.ios_note,
           extra:
             chosen.includes('iphone') && testflightTo
-              ? `Your TestFlight invite goes to ${testflightTo}. Wrong address? Change it ${where}.`
-              : `On iPhone? Tick iPhone ${where} and check the address for your TestFlight invite, so we can add you.`,
+              ? `Your TestFlight invite goes to ${testflightTo}, your Apple ID email. Wrong address? Change it ${where}.`
+              : `On iPhone? Tick iPhone ${where} and enter your Apple ID email, so we can add you to TestFlight.`,
         };
       if (platform === 'android')
         return s.android_url
@@ -614,13 +614,11 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           throw new PlaytestError(400, 'Pick iPhone, Android or PC.');
         const list = PLATFORMS.filter((x) => (body.platforms as unknown[]).includes(x));
         db.prepare('UPDATE pt_people SET platforms = ? WHERE id = ?').run(list.join(','), p.id);
-        // Ticking iPhone: their invite goes to their list address unless they give another.
-        if (list.includes('iphone') && !p.testflight_to && body.testflight_to === undefined)
-          db.prepare('UPDATE pt_people SET testflight_to = ? WHERE id = ?').run(p.email, p.id);
+        // Ticking iPhone fills in no address: they type their Apple ID email, and only then go on the engineer's list (A82).
       }
       if (body.testflight_to !== undefined) {
         const to = String(body.testflight_to ?? '').trim();
-        if (!EMAIL_RE.test(to) || to.length > 254) throw new PlaytestError(400, 'Enter the email address for your TestFlight invite.');
+        if (!EMAIL_RE.test(to) || to.length > 254) throw new PlaytestError(400, 'Enter the email address of your Apple ID.');
         // A new address goes on the engineer's next list.
         if (to.toLowerCase() !== (p.testflight_to ?? '').toLowerCase())
           db.prepare('UPDATE pt_people SET testflight_to = ?, testflight_listed_at = NULL WHERE id = ?').run(to, p.id);
