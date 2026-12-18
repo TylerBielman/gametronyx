@@ -9,6 +9,10 @@ import { boardFor, standings } from './board.js';
 import type { Db } from './db.js';
 import { playtestRoutes } from './playtest/routes.js';
 import type { PlaytestService } from './playtest/service.js';
+import type { Verify } from './proto/oidc.js';
+import { relay as makeRelay, type Relay } from './proto/relay.js';
+import { protoRoutes } from './proto/routes.js';
+import { protoStore } from './proto/store.js';
 import { SlidingWindow } from './ratelimit.js';
 import { checkRun, parseRun, settingsMatch } from './rules.js';
 
@@ -22,11 +26,13 @@ export interface AppOptions {
   postsPerHour?: number;
   /** Playtest seasons (DESIGN §17), served under /api/playtest. */
   playtest?: PlaytestService;
+  /** Private prototypes on their own host (DESIGN §18). */
+  proto?: { host: string; dataDir: string; verify: Verify; relay?: Relay };
 }
 
 const PREFIX = '/api/leaderboards';
 
-export function buildApp({ db, accounts, corsOrigins, logger = false, now = () => new Date(), postsPerHour = 30, playtest }: AppOptions) {
+export function buildApp({ db, accounts, corsOrigins, logger = false, now = () => new Date(), postsPerHour = 30, playtest, proto }: AppOptions) {
   // nginx on the box's loopback is the only proxy trusted, so request.ip is the visitor's address (playtest rate limits).
   const app = Fastify({ logger, bodyLimit: 16 * 1024, trustProxy: '127.0.0.1' });
   const posts = new SlidingWindow(postsPerHour, 60 * 60 * 1000, () => now().getTime());
@@ -86,6 +92,10 @@ export function buildApp({ db, accounts, corsOrigins, logger = false, now = () =
   }
 
   if (playtest) playtestRoutes(app, { service: playtest, admin, now });
+  if (proto) {
+    const { host, dataDir, verify, relay = makeRelay() } = proto;
+    void app.register(async (scope) => protoRoutes(scope, { host, dataDir, verify, relay, admin, now, store: protoStore(db, now) }));
+  }
 
   app.get(`${PREFIX}/health`, async () => ({ ok: true }));
 

@@ -15,6 +15,8 @@
 #   - (re)starts the container and waits for it to be healthy;
 #   - installs the scores.gametronyx.com web server config and its HTTPS certificate, and makes sure the existing
 #     config also serves /api/playtest/ (playtest seasons, DESIGN §17);
+#   - once DNS for proto.gametronyx.com points here, gets its certificate and installs its web server config (private
+#     prototypes, DESIGN §18). Until then it only prints a note: a missing proto record never stops a deploy;
 #   - checks everything.
 #
 # It never changes the accounts API, its database, NEWU or api.gametronyx.com (it only reads the email key).
@@ -131,6 +133,36 @@ certbot --nginx -d "$HOST" --non-interactive --agree-tos \
   --register-unsafely-without-email --redirect --keep-until-expiring
 echo "    https://$HOST is set up"
 
+# Private prototypes (DESIGN §18). Every failure here is a warning, so the leaderboard and playtests still ship.
+PROTO=proto.gametronyx.com
+PROTO_VHOST=/etc/nginx/sites-available/$PROTO
+PROTO_STATE=off
+setup_proto() {
+  if ! getent hosts "$PROTO" >/dev/null; then
+    echo "    $PROTO isn't in DNS yet (GoDaddy A record, LAUNCH_CHECKLIST Part J); skipped"
+    return 0
+  fi
+  if [ ! -f "/etc/letsencrypt/live/$PROTO/fullchain.pem" ]; then
+    install -m 644 "$SRC/deploy/nginx-proto-bootstrap.conf" "$PROTO_VHOST" || return 1
+    ln -sf "$PROTO_VHOST" "/etc/nginx/sites-enabled/$PROTO" || return 1
+    nginx -t >/dev/null 2>&1 && systemctl reload nginx || { rm -f "/etc/nginx/sites-enabled/$PROTO"; nginx -t; return 1; }
+    certbot certonly --nginx -d "$PROTO" --non-interactive --agree-tos --register-unsafely-without-email || return 1
+  fi
+  [ -f "$PROTO_VHOST" ] && cp -p "$PROTO_VHOST" "$PROTO_VHOST.previous"
+  install -m 644 "$SRC/deploy/nginx-proto-gametronyx.conf" "$PROTO_VHOST" || return 1
+  ln -sf "$PROTO_VHOST" "/etc/nginx/sites-enabled/$PROTO" || return 1
+  if ! nginx -t >/dev/null 2>&1; then
+    nginx -t || true
+    if [ -f "$PROTO_VHOST.previous" ]; then mv "$PROTO_VHOST.previous" "$PROTO_VHOST"; else rm -f "/etc/nginx/sites-enabled/$PROTO"; fi
+    return 1
+  fi
+  systemctl reload nginx || return 1
+  PROTO_STATE=on
+  echo "    https://$PROTO is set up"
+}
+step "5b/6 $PROTO (private prototypes)"
+setup_proto || echo "    WARNING: $PROTO isn't set up (see above). The leaderboard and playtests are unaffected."
+
 step "6/6 Checks"
 bad=0
 check() {  # check <label> <command...>
@@ -147,6 +179,10 @@ check "browsers on gametronyx.com may call it" bash -c \
 check "playtest seasons answer at https://$HOST/api/playtest/" bash -c \
   "curl -sS -o /dev/null -w '%{http_code}' --resolve $HOST:443:127.0.0.1 https://$HOST/api/playtest/me | grep -q '^401$'"
 check "the accounts API still answers" curl -fsS http://127.0.0.1:8001/api/health
+if [ "$PROTO_STATE" = on ]; then
+  check "https://$PROTO shows its password page" bash -c \
+    "curl -fsS --resolve $PROTO:443:127.0.0.1 https://$PROTO/ | grep -q 'Gametronyx'"
+fi
 
 trap - ERR
 if [ "$bad" = 0 ]; then

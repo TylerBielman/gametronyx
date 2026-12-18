@@ -704,3 +704,56 @@ Signed out, the season page offers **"Email me a sign-in link"**. Only addresses
 - **iPhone has no public link.** Ticking iPhone on the season page shows **Your Apple ID email (for TestFlight)**, empty, with a "Not saved yet" note until they save it (A82). Once they've saved it, agreed and booked, they go on the engineer's list. Admin shows "no Apple ID email yet" for anyone who hasn't.
 - **The engineer** (Admin → Card Clash → iPhone · TestFlight → Engineer's email) gets an email at each **send time** (default 6am, 12pm, 4pm and 10pm Vancouver time, editable there; A83), only when there's someone new, listing them, with a CSV to import (no header row: first name, last name, email). Admin lists every iPhone player and whether they've been sent, has **Download CSV**, and has **Send … to the engineer now** (A78). A changed address goes on the next list.
 - Server: migration 7 in `server/src/db.ts` (`pt_seasons.builds_on`, `build_*`, `ios_note`, `android_*`, `pc_*`, `testflight_engineer`, `testflight_sent_at`; `pt_people.testflight_to`, `testflight_listed_at`, `build_sent_at`); migration 8 (`pt_seasons.testflight_times`, `testflight_tz`, `testflight_slot_at`); migration 9 (`pt_people.picked_at`, `booked_mail_at`, with everyone already booked counted as sent). The 30-second job runs `queueSummaries()`, `queueBuilds()` and `queueTestflight()`.
+
+---
+
+## 18. Private prototypes: proto.gametronyx.com (U39)
+
+Tyler hosts unreleased prototypes on Gametronyx and sends a development partner a link and a password. They play him
+head to head in the browser. The games are built in their own repos. The game-side guide is
+[PROTOTYPES.md](PROTOTYPES.md).
+
+### 18.1 What people see
+- `https://proto.gametronyx.com/<slug>/` signed out goes to the **password page**: *Your name* (what the other player
+  sees) and *Password*. The right password sets a 30-day session cookie and goes back to the prototype (A86).
+- `https://proto.gametronyx.com/` signed in lists the prototypes, with **Sign out**.
+- Nothing there is indexed (`noindex`, `robots.txt`). There are no Gametronyx accounts: the password is the only key.
+
+### 18.2 Admin → Prototypes
+- **Password**: one master password for every prototype, at least 8 characters, shown as typed so Tyler can copy it
+  into a message. Saving a new one signs everyone out. **Sign everyone out** does that without changing it. Stored
+  as a scrypt hash only (A85).
+- Each prototype: its link, build number, upload time, size, commit and repo, who's in a match right now, and
+  **Hide**/**Show** and **Delete** (which removes its builds and frees the slug).
+- Before DNS is in, the tab says proto.gametronyx.com isn't answering.
+
+### 18.3 Uploads
+- A GitHub Actions run in the game's repo posts the build as a `.tar.gz` to `POST /api/upload/<slug>` with a **GitHub
+  OIDC token** (audience `https://proto.gametronyx.com`). The server checks GitHub's signature and that the repo's
+  owner is TylerBielman (owner id 5009654, `PROTO_GITHUB_OWNER_ID`). No secret exists anywhere (A87).
+- The first repo to upload a slug owns it (by repo id). Others get 409 until it's deleted.
+- The server unpacks only plain files, refuses `..` and absolute paths, steps into a single top folder, and needs
+  `index.html` at the root. Limits: 200 MB upload, 500 MB and 5,000 files unpacked, 30 uploads an hour per repo. It
+  keeps the newest 3 builds in `data/protos/<slug>/<n>/`, and the newest is live (A88).
+- An optional `gtx-proto.json` sets the title and `isolated` (COOP/COEP headers for threaded engines).
+
+### 18.4 The match relay
+- `WS /ws/<slug>?room=main&players=2`: needs the session cookie and an Origin of `https://proto.gametronyx.com`.
+- Seats 0…n−1 in arrival order, n = 2 by default (2–8, set by whoever opens the room). Anyone past that gets `full`.
+  Each room has a random `seed`. Messages go to everyone else or to one seat, up to 64 KB and about 60 a second.
+- A dropped player's seat is held **2 minutes** for their `rejoin` token. `leave` gives it up at once (A89).
+- Rooms are in memory, so a server deploy drops matches. The client reconnects and rejoins on its own, and the game
+  re-sends its state. The server keeps no game state: games run host-authoritative on seat 0 or in lockstep.
+- `server/proto-client/gtx-proto.js` is the browser client. `npm run proto-dev` in `server/` is a local stand-in
+  (one build folder, the same relay, no password).
+
+### 18.5 Where it runs
+- The same Node server as the leaderboard and playtests (`server/`, port 8004). Every proto route is tied to the host
+  in `PROTO_HOST` (compose sets `proto.gametronyx.com`), so scores.gametronyx.com never serves them (A90).
+- nginx: `server/deploy/nginx-proto-gametronyx.conf`, our own file with the certificate from `certbot certonly`,
+  replaced on every deploy. The go-live sets it up once DNS resolves and only warns until then, so a missing record
+  never stops a leaderboard or playtest deploy.
+- Server: migration 10 (`proto_settings`, `proto_sessions`, `protos`, `proto_versions`), `server/src/proto/`.
+  Site: `src/pages/admin/Prototypes.tsx`, `src/lib/protoApi.ts` (`VITE_PROTO_BASE`, default
+  `https://proto.gametronyx.com`).
+

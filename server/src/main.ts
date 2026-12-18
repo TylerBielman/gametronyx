@@ -8,12 +8,20 @@ import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { resendTransport, sendDue } from './playtest/email.js';
 import { playtestService } from './playtest/service.js';
+import { githubVerifier } from './proto/oidc.js';
 
 const config = loadConfig();
 mkdirSync(config.dataDir, { recursive: true });
 const db = openDb(join(config.dataDir, 'scores.db'));
 const playtest = playtestService(db, { site: config.siteUrl, api: config.publicUrl });
-const app = buildApp({ db, accounts: accountsClient(config.accountsApi), corsOrigins: config.corsOrigins, logger: true, playtest });
+const proto = config.proto
+  ? {
+      host: config.proto.host,
+      dataDir: config.dataDir,
+      verify: githubVerifier({ audience: `https://${config.proto.host}`, ownerId: config.proto.githubOwnerId }),
+    }
+  : undefined;
+const app = buildApp({ db, accounts: accountsClient(config.accountsApi), corsOrigins: config.corsOrigins, logger: true, playtest, proto });
 const transport = config.email.apiKey ? resendTransport(config.email) : null;
 
 const backup = () => {

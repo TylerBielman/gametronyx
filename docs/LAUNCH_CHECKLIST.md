@@ -285,3 +285,29 @@ What players see and how it works is in DESIGN §17. It runs on Gametronyx's own
 9. After Jan 2: untick **Season open**.
 
 If a red note at the top says email isn't switched on, the accounts server's `.env.production` has no `RESEND_API_KEY_GTX`; tell Claude.
+
+## Part J — private prototypes (proto.gametronyx.com)
+
+How it works: DESIGN §18. The game's own repo uploads its builds (docs/PROTOTYPES.md).
+
+### J1. DNS
+1. GoDaddy → **My Products** → `gametronyx.com` → **DNS** → **Add New Record**.
+2. Fill it in, then **Save**:
+
+   | Type | Name | Value |
+   |---|---|---|
+   | CNAME | `proto` | `api.gametronyx.com` |
+
+3. Wait about 10 minutes, then tell Claude. Claude re-runs the **Deploy leaderboard server** action, which gets the
+   certificate and switches the site on. Or do it yourself: GitHub → TylerBielman/gametronyx → **Actions** →
+   **Deploy leaderboard server** → **Run workflow** → **Run workflow**.
+
+### J2. Password
+1. gametronyx.com → **Admin** → **Prototypes**.
+2. Type a password (at least 8 characters) and tap **Save password**.
+
+### J3. Share
+Send your partner the prototype's link (it's on the same tab once the game has uploaded a build, for example
+`https://proto.gametronyx.com/zones/`) and the password. You both open it, type your names and the password, and the
+match starts.
+

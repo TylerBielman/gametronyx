@@ -269,6 +269,47 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
     `);
     db.prepare('UPDATE pt_people SET booked_mail_at = ? WHERE id IN (SELECT person_id FROM pt_signups)').run(now);
   },
+  // 10: private prototypes on proto.gametronyx.com (Tyler, 2026-12-17, U39; DESIGN §18). One master password (stored
+  // hashed), the sessions it opens, and each prototype with its uploaded builds. A prototype belongs to the GitHub
+  // repo that first uploaded it.
+  (db) => {
+    db.exec(`
+      CREATE TABLE proto_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        password_hash TEXT,
+        password_set_at TEXT
+      );
+      INSERT INTO proto_settings (id) VALUES (1);
+      CREATE TABLE proto_sessions (
+        hash TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE TABLE protos (
+        slug TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0,
+        isolated INTEGER NOT NULL DEFAULT 0,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE proto_versions (
+        id INTEGER PRIMARY KEY,
+        slug TEXT NOT NULL REFERENCES protos (slug) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        sha TEXT,
+        ref TEXT,
+        files INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        uploaded_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX proto_versions_slug ON proto_versions (slug, version);
+    `);
+  },
 ];
 
 /** The first TestFlight instructions (Tyler, 2026-12-15): editable in Admin → Card Clash → Builds. */
