@@ -139,7 +139,7 @@ PROTO_VHOST=/etc/nginx/sites-available/$PROTO
 PROTO_STATE=off
 setup_proto() {
   if ! getent hosts "$PROTO" >/dev/null; then
-    echo "    $PROTO isn't in DNS yet (GoDaddy A record, LAUNCH_CHECKLIST Part J); skipped"
+    echo "    $PROTO isn't in DNS yet (GoDaddy CNAME proto -> api.gametronyx.com, LAUNCH_CHECKLIST Part J); skipped"
     return 0
   fi
   if [ ! -f "/etc/letsencrypt/live/$PROTO/fullchain.pem" ]; then
