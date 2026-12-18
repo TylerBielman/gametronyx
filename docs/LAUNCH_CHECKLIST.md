@@ -36,6 +36,8 @@ Use a separate account so underdog-football's Resend is never touched.
    - Copy the key now; Resend only shows it once.
 
 ### A2. GoDaddy DNS for gametronyx.com
+> DNS has since moved to **Cloudflare** (A92). Add new records there: `gametronyx.com` → **DNS** → **Records**, proxy **DNS only** for anything on the Hetzner server.
+
 Go to GoDaddy → **My Products** → `gametronyx.com` → **DNS** (Manage DNS).
 
 In GoDaddy's **Name** field, type only the host part (`@`, `www`, `api`, `send`, `_dmarc`…), never the full domain.
@@ -186,12 +188,12 @@ Needs Part C done (the accounts API running on the box). About 10 minutes, any S
 ### H1. DNS
 This tells the internet that `scores.gametronyx.com` lives on the same server as `api.gametronyx.com`.
 
-1. GoDaddy → **My Products** → `gametronyx.com` → **DNS** → **Add New Record**.
+1. Cloudflare → log in → pick `gametronyx.com` → **DNS** → **Records** → **Add record**.
 2. Fill it in, then **Save**:
 
-   | Type | Name | Value |
-   |---|---|---|
-   | CNAME | `scores` | `api.gametronyx.com` |
+   | Type | Name | Target | Proxy status |
+   |---|---|---|---|
+   | CNAME | `scores` | `api.gametronyx.com` | **DNS only** (grey cloud; click the orange cloud to turn it off) |
 
 3. It usually works within a few minutes, and can take up to an hour.
 
@@ -291,12 +293,14 @@ If a red note at the top says email isn't switched on, the accounts server's `.e
 How it works: DESIGN §18. The game's own repo uploads its builds (docs/PROTOTYPES.md).
 
 ### J1. DNS
-1. GoDaddy → **My Products** → `gametronyx.com` → **DNS** → **Add New Record**.
+The domain's DNS is at **Cloudflare** (its nameservers point there), not GoDaddy (A92).
+
+1. Cloudflare → log in → pick `gametronyx.com` → **DNS** → **Records** → **Add record**.
 2. Fill it in, then **Save**:
 
-   | Type | Name | Value |
-   |---|---|---|
-   | CNAME | `proto` | `api.gametronyx.com` |
+   | Type | Name | Target | Proxy status |
+   |---|---|---|---|
+   | CNAME | `proto` | `api.gametronyx.com` | **DNS only** (grey cloud; click the orange cloud to turn it off) |
 
 3. Wait about 10 minutes, then tell Claude. Claude re-runs the **Deploy leaderboard server** action, which gets the
    certificate and switches the site on. Or do it yourself: GitHub → TylerBielman/gametronyx → **Actions** →

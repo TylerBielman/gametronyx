@@ -48,7 +48,7 @@ step "1/6 Checks"
 docker compose version >/dev/null 2>&1 || fail "docker compose isn't available"
 curl -fsS http://127.0.0.1:8001/api/health >/dev/null 2>&1 ||
   fail "the accounts API isn't answering on 127.0.0.1:8001; the leaderboard needs it to recognise players"
-getent hosts "$HOST" >/dev/null || fail "$HOST doesn't resolve yet (add the GoDaddy A record, then wait a few minutes)"
+getent hosts "$HOST" >/dev/null || fail "$HOST doesn't resolve yet (add the Cloudflare DNS record, DNS only, then wait a few minutes)"
 # Port 8004 must be free, or already ours.
 if ! healthy && (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
   fail "something else is using port $PORT; pick a free port in docker-compose.prod.yml and the nginx file"
@@ -139,7 +139,7 @@ PROTO_VHOST=/etc/nginx/sites-available/$PROTO
 PROTO_STATE=off
 setup_proto() {
   if ! getent hosts "$PROTO" >/dev/null; then
-    echo "    $PROTO isn't in DNS yet (GoDaddy CNAME proto -> api.gametronyx.com, LAUNCH_CHECKLIST Part J); skipped"
+    echo "    $PROTO isn't in DNS yet (Cloudflare CNAME proto -> api.gametronyx.com, DNS only, LAUNCH_CHECKLIST Part J); skipped"
     return 0
   fi
   if [ ! -f "/etc/letsencrypt/live/$PROTO/fullchain.pem" ]; then

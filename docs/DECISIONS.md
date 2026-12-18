@@ -8,7 +8,7 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 |---|---|---|
 | U1 | Project home | New GitHub repo `TylerBielman/gametronyx` |
 | U2 | Hosting | Front end on GitHub Pages "for now"; the domain `gametronyx.com` is already owned |
-| U3 | DNS | GoDaddy |
+| U3 | DNS | GoDaddy (since moved to Cloudflare, A92) |
 | U4 | Budget | **Free only.** Email uses a **new, separate free Resend account** so underdog-football's Resend service is never put at risk |
 | U5 | Shared accounts | NEWU's accounts turned out to be a custom FastAPI + Postgres API on the Hetzner server. **Extend that API** into one shared player-accounts service for NEWU and Gametronyx. This supersedes NEWU's earlier "own per-game namespace, no shared SSO" decision |
 | U6 | One-off temp passwords | **Single-use, never expire** (revocable). The master code always works until rotated |
@@ -167,6 +167,7 @@ Tyler's answers and agent calls are kept apart. Agent calls are defaults Tyler c
 | A89 | The relay is dumb: rooms, seats, a seed, and messages passed on. Seats are held 2 minutes after a drop. Rooms live in memory | Any rules engine works on top of it. Phones lock and networks blip. A deploy ending a match is acceptable for prototypes |
 | A90 | Prototypes run in the existing server (port 8004), with routes tied to the proto host. The go-live adds the vhost and certificate once DNS resolves, and only warns before that | No new service or port. Card Clash deploys can't be blocked by a missing DNS record |
 | A91 | Upload keys are `gtxk_` + 32 random bytes, shown once, stored hashed, named, and revocable in Admin → Prototypes. A key can publish any slug, including one a GitHub repo uploaded. `publish.mjs` reads the key from `~/.gametronyx/proto-key` or `GTX_PROTO_KEY`, packs with the system `tar` from inside the build folder, and sends the commit sha. GitHub OIDC uploads (A87) still work but are no longer the documented way | U40. One key file outside every repo keeps it out of git. Packing from inside the folder avoids GNU tar reading `C:` as a remote host. A key is Tyler's own, so it isn't bound to one slug |
+| A92 | DNS for gametronyx.com is managed at Cloudflare (nameservers arturo/lovisa.ns.cloudflare.com, checked 2026-12-18), so checklist DNS steps point there. Records for the Hetzner server (`api`, `scores`, `proto`) stay **DNS only**: the server gets its own Let's Encrypt certificates over HTTP and serves WebSockets directly | Tyler pointed out the move; `api` already resolves straight to the server, so the new records match it |
 
 ## Open items
 None block the design. Values Tyler supplies at setup (DESIGN §12): the Discord server ID and invite, the bot token, the Resend key, the GitHub token, and the GoDaddy DNS records.

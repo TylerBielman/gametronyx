@@ -53,7 +53,7 @@ Gametronyx.com is a static React site on GitHub Pages. It talks to one **shared 
 | Look | The GT-01 handheld: an ironic 80s Eastern-bloc games bureau with faux-Soviet lettering (§4.4, U21) |
 | Gate | Launcher-only for now. Game links sit behind login; game URLs stay public |
 | Scheduling | Built into Gametronyx on the shared API: seat caps + waitlist, opt-in 4-hour email reminder, and a 15-minute email with the Discord details. Each slot is also posted as a Discord Scheduled Event |
-| DNS | GoDaddy |
+| DNS | Cloudflare (nameservers; records for the Hetzner server are DNS only), A92 |
 
 ---
 
