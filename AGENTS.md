@@ -16,7 +16,7 @@ GitHub milestones and issues are the roadmap from M9 on. Milestones are code: ed
 ## Shape of the system
 - This repo is the **static front end** (React + Vite + TypeScript + Tailwind on GitHub Pages at gametronyx.com). Commands: `npm ci`, `npm test`, `npm run typecheck`, `npm run build` (see README).
 - It also holds the **leaderboard server** in `server/` (Node + Fastify + SQLite, on the Hetzner box as `scores.gametronyx.com`; DESIGN §15). It is its own package: `cd server && npm ci && npm test`. Leaderboard back-end work goes there, and each game's leaderboard front end goes in that game's repo (U24). Nothing leaderboard-related goes in EFdungeon.
-- The same server also hosts **private prototypes** at `proto.gametronyx.com` (DESIGN §18): one master password set in Admin → Prototypes, a match relay, and builds uploaded by each game's own repo through GitHub OIDC. The game-side guide is `docs/PROTOTYPES.md`.
+- The same server also hosts **private prototypes** at `proto.gametronyx.com` (DESIGN §18): one master password set in Admin → Prototypes, a match relay, and builds published from Tyler's PC with an upload key (no Actions minutes, U40). The game-side guide is `docs/PROTOTYPES.md`.
 - The API is the **shared player-accounts service** in `TylerBielman/EFdungeon/backend` (FastAPI + Postgres on the Hetzner server). No Easy Way Up uses the same service, so any change to accounts affects both sites.
 - Games are launched through one-time handoff codes (DESIGN §5.6). Never put a JWT in a URL.
 

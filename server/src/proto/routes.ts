@@ -162,12 +162,24 @@ export async function protoRoutes(app: FastifyInstance, o: ProtoRouteOptions) {
         if (!validSlug(slug))
           return reply.code(400).send({ detail: 'The name in the address must be 2–40 lower-case letters, digits or dashes.' });
         const auth = request.headers.authorization ?? '';
-        if (!/^Bearer\s+\S+$/i.test(auth)) return reply.code(401).send({ detail: 'Send a GitHub Actions OIDC token as a Bearer token.' });
-        const checked = await o.verify(auth.replace(/^Bearer\s+/i, ''));
-        if (!checked.ok) return reply.code(401).send({ detail: checked.detail });
-        const up = checked.uploader;
+        if (!/^Bearer\s+\S+$/i.test(auth)) return reply.code(401).send({ detail: 'Send your upload key as a Bearer token.' });
+        const bearer = auth.replace(/^Bearer\s+/i, '');
+        // An upload key from Admin → Prototypes (U40) may publish any prototype; a GitHub OIDC token (A87) only its own.
+        let up: { repo: string; repo_id: string; sha: string | null; ref: string | null };
+        let byKey = false;
+        if (bearer.startsWith('gtxk_')) {
+          const key = store.useKey(bearer);
+          if (!key) return reply.code(401).send({ detail: 'That upload key isn’t valid (it may have been revoked in Admin → Prototypes).' });
+          const q = request.query as { sha?: string };
+          up = { repo: `upload key “${key.label}”`, repo_id: `key:${key.id}`, sha: /^[0-9a-f]{7,40}$/.test(q.sha ?? '') ? q.sha! : null, ref: null };
+          byKey = true;
+        } else {
+          const checked = await o.verify(bearer);
+          if (!checked.ok) return reply.code(401).send({ detail: checked.detail });
+          up = checked.uploader;
+        }
         const existing = store.find(slug);
-        if (existing && existing.repo_id !== up.repo_id)
+        if (existing && !byKey && existing.repo_id !== up.repo_id)
           return reply.code(409).send({ detail: `“${slug}” belongs to ${existing.repo}. Pick another name, or delete it in Admin → Prototypes.` });
         if (!Buffer.isBuffer(request.body) || request.body.length === 0)
           return reply.code(400).send({ detail: 'Send the build as a .tar.gz body (Content-Type: application/gzip).' });
@@ -206,6 +218,7 @@ export async function protoRoutes(app: FastifyInstance, o: ProtoRouteOptions) {
           password_set: Boolean(s.password_hash),
           password_set_at: s.password_set_at,
           sessions: store.sessionCount(),
+          keys: store.keys(),
           rooms: relay.rooms(),
           protos: store.list(true).map((p) => ({ ...p, isolated: p.isolated === 1, hidden: p.hidden === 1, versions: store.versions(p.slug) })),
         };
@@ -218,6 +231,20 @@ export async function protoRoutes(app: FastifyInstance, o: ProtoRouteOptions) {
         if (password.length > 200) return reply.code(400).send({ detail: 'That password is too long.' });
         store.setPassword(password);
         return { ok: true };
+      });
+
+      scope.get('/api/admin/keys', C, async (request, reply) => ((await o.admin(request, reply)) ? store.keys() : reply));
+
+      // The key is shown once, here; only its hash is kept.
+      scope.post<{ Body: { label?: unknown } }>('/api/admin/keys', C, async (request, reply) => {
+        if (!(await o.admin(request, reply))) return reply;
+        const label = typeof request.body?.label === 'string' ? request.body.label.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+        return reply.code(201).send(store.makeKey(label || 'Upload key'));
+      });
+
+      scope.delete<{ Params: { id: string } }>('/api/admin/keys/:id', C, async (request, reply) => {
+        if (!(await o.admin(request, reply))) return reply;
+        return store.revokeKey(Number(request.params.id)) ? { ok: true } : reply.code(404).send({ detail: 'No such key.' });
       });
 
       scope.post('/api/admin/sign-out-everyone', C, async (request, reply) => {

@@ -96,6 +96,37 @@ export function protoStore(db: Db, now: () => Date) {
       return (db.prepare('SELECT COUNT(*) AS n FROM proto_sessions WHERE expires_at > ?').get(now().toISOString()) as { n: number }).n;
     },
 
+    /** A new upload key; the raw key is returned once and only its hash is kept. */
+    makeKey(label: string): { id: number; key: string } {
+      const key = `gtxk_${randomBytes(32).toString('base64url')}`;
+      const id = Number(
+        db.prepare('INSERT INTO proto_keys (label, hash, created_at) VALUES (?, ?, ?)').run(label, sha(key), now().toISOString()).lastInsertRowid,
+      );
+      return { id, key };
+    },
+
+    /** The live key this is, marked as used; null for an unknown or revoked key. */
+    useKey(key: string): { id: number; label: string } | null {
+      const row = db.prepare('SELECT id, label FROM proto_keys WHERE hash = ? AND revoked_at IS NULL').get(sha(key)) as
+        | { id: number; label: string }
+        | undefined;
+      if (row) db.prepare('UPDATE proto_keys SET last_used_at = ? WHERE id = ?').run(now().toISOString(), row.id);
+      return row ?? null;
+    },
+
+    keys() {
+      return db.prepare('SELECT id, label, created_at, last_used_at FROM proto_keys WHERE revoked_at IS NULL ORDER BY id').all() as unknown as {
+        id: number;
+        label: string;
+        created_at: string;
+        last_used_at: string | null;
+      }[];
+    },
+
+    revokeKey(id: number) {
+      return Number(db.prepare('UPDATE proto_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now().toISOString(), id).changes) > 0;
+    },
+
     find(slug: string): ProtoRow | null {
       return (db.prepare('SELECT * FROM protos WHERE slug = ?').get(slug) as unknown as ProtoRow | undefined) ?? null;
     },

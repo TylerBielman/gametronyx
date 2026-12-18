@@ -5,7 +5,7 @@ Tyler sends a partner `https://proto.gametronyx.com/<slug>/` and the password, t
 and they play. A match relay lets two browsers play each other. How it works on the server: [DESIGN.md §18](DESIGN.md).
 
 You don't change the gametronyx repo for any of this. You need four things in the game's repo: a static web build,
-the `gtx-proto.js` client for multiplayer, a GitHub Actions workflow that uploads the build, and a slug.
+the `gtx-proto.js` client for multiplayer, the `publish.mjs` script with Tyler's upload key, and a slug.
 
 ## 1. The build
 
@@ -27,10 +27,9 @@ the `gtx-proto.js` client for multiplayer, a GitHub Actions workflow that upload
   threads, Unity with threads). Leave it off otherwise, because it blocks loading anything from other sites.
 
 **The slug** is the prototype's address, 2–40 characters of lower-case letters, digits and dashes (`zones`,
-`card-duel`). The first repo that uploads a slug owns it. Another repo gets `409` until Tyler deletes it in Admin →
-Prototypes.
+`card-duel`). Publishing to a slug that already exists replaces its build, so pick one that isn't taken.
 
-Limits: 200 MB upload, 500 MB and 5,000 files unpacked, 30 uploads an hour. The last 3 builds are kept and the newest
+Limits: 200 MB upload, 500 MB and 5,000 files unpacked, 30 uploads an hour per key. The last 3 builds are kept and the newest
 is live.
 
 ## 2. Multiplayer: the match relay
@@ -112,56 +111,34 @@ and coming back.
 
 ## 4. Publishing
 
-The repo must be **owned by Tyler's GitHub account (TylerBielman)**. It can be private. The upload proves which repo
-it came from with a GitHub OIDC token, so there's **no secret to create or paste**. Add
-`.github/workflows/publish-prototype.yml`:
+Publish **from Tyler's PC with an upload key**. **Don't use GitHub Actions**: Tyler's Actions minutes run out (U40).
 
-```yaml
-name: Publish prototype
+1. **The key.** Tyler makes one in gametronyx.com → Admin → Prototypes → **Upload keys** and pastes it to you. Save it
+   to `~/.gametronyx/proto-key` (on Windows `C:\Users\<him>\.gametronyx\proto-key`): one line, nothing else. It's
+   outside every repo. **Never commit it, print it in full, or put it in a file inside the repo.** Publishing also
+   reads the `GTX_PROTO_KEY` environment variable instead, if that's set.
+2. **The script.** Copy [`server/proto-client/publish.mjs`](../server/proto-client/publish.mjs) into the game repo
+   (raw: `https://raw.githubusercontent.com/TylerBielman/gametronyx/main/server/proto-client/publish.mjs`). It needs
+   Node 18+ and `tar`, which Windows 10+, macOS, Linux and Git Bash all have. Add a script to `package.json`:
 
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+   ```json
+   "publish:proto": "npm run build && node publish.mjs --dir dist --slug zones"
+   ```
 
-permissions:
-  contents: read
-  id-token: write   # lets the job ask GitHub for a token proto.gametronyx.com can check
+3. **Publish** with `npm run publish:proto`. It packs the build folder, uploads it with the commit it came from, and
+   prints the link. The build is live at once.
 
-concurrency:
-  group: publish-prototype
-  cancel-in-progress: true
+A good upload prints `Published build N of "<title>" … https://proto.gametronyx.com/<slug>/`. Errors print the
+server's reason, for example a missing `index.html`, a revoked key, or a slug a GitHub repo owns.
 
-jobs:
-  publish:
-    runs-on: ubuntu-latest
-    env:
-      SLUG: zones          # the prototype's address: proto.gametronyx.com/zones/
-      BUILD_DIR: dist      # the folder with index.html
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci && npm run build
-      - name: Upload to proto.gametronyx.com
-        run: |
-          test -f "$BUILD_DIR/index.html" || { echo "::error::No $BUILD_DIR/index.html"; exit 1; }
-          tar -czf build.tgz -C "$BUILD_DIR" .
-          TOKEN=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://proto.gametronyx.com" | jq -r .value)
-          curl -sS --fail-with-body -X POST \
-            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/gzip" \
-            --data-binary @build.tgz "https://proto.gametronyx.com/api/upload/$SLUG"
-```
+Publish when Tyler asks or when a playable step is done, not on every commit. Each publish keeps the newest 3 builds.
 
-A good upload answers `201` with `{"slug","version","title","files","bytes","url"}`, and the build is live at once.
-Errors come back as `{"detail": "…"}` in the job log, for example a missing `index.html`, a slug another repo owns,
-or a repo Tyler doesn't own.
+(The server also accepts uploads from a GitHub Actions run using an OIDC token, from repos Tyler owns. That uses his
+Actions minutes, so don't set it up unless he asks.)
 
 ## 5. What Tyler does
 
-1. Admin → **Prototypes** on gametronyx.com: set the password (once).
+1. Admin → **Prototypes** on gametronyx.com: set the password, and make an **upload key** for the game's Claude (once).
 2. Send the partner the link (`https://proto.gametronyx.com/<slug>/`) and the password.
 3. Both open the link and play. Admin → Prototypes shows each build and who is in a match right now. **Hide** takes
    a prototype offline, **Delete** removes it and frees the slug.
