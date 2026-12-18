@@ -7,6 +7,7 @@ import AdminGames from './pages/admin/Games';
 import AdminSeason from './pages/admin/Season';
 import AdminLayout from './pages/admin/AdminLayout';
 import AdminPlayers from './pages/admin/Players';
+import AdminPrototypes from './pages/admin/Prototypes';
 import AdminRequests from './pages/admin/Requests';
 import AdminSettings from './pages/admin/Settings';
 import AdminSlots from './pages/admin/Slots';
@@ -101,6 +102,7 @@ export default function App() {
           <Route path="games" element={<AdminGames />} />
           <Route path="slots" element={<AdminSlots />} />
           <Route path="playtest" element={<AdminSeason />} />
+          <Route path="prototypes" element={<AdminPrototypes />} />
           <Route path="settings" element={<AdminSettings />} />
         </Route>
         <Route path="*" element={<NotFound />} />

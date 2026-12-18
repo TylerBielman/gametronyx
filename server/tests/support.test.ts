@@ -107,7 +107,10 @@ describe('config', () => {
       publicUrl: 'https://scores.gametronyx.com',
       // No key means playtest email is recorded but never sent.
       email: { apiKey: '', from: 'Gametronyx <noreply@gametronyx.com>', replyTo: '' },
+      // Prototypes only with a host (the box sets PROTO_HOST).
+      proto: null,
     });
+    expect(loadConfig({ PROTO_HOST: 'proto.gametronyx.com' }).proto).toEqual({ host: 'proto.gametronyx.com', githubOwnerId: '5009654' });
     expect(() => loadConfig({ PORT: 'eighty' })).toThrow(/PORT/);
   });
 

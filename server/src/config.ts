@@ -17,7 +17,12 @@ export interface Config {
   publicUrl: string;
   /** Playtest email. Without a key, emails are recorded as `disabled` and nothing is sent. */
   email: { apiKey: string; from: string; replyTo: string };
+  /** Private prototypes (DESIGN §18): their host, and the GitHub account whose repos may upload builds. */
+  proto: { host: string; githubOwnerId: string } | null;
 }
+
+/** TylerBielman on GitHub. A repo's OIDC token carries its owner's id, which (unlike a name) can't be re-registered. */
+export const DEFAULT_GITHUB_OWNER_ID = '5009654';
 
 export const DEFAULT_ORIGINS = [
   'https://gametronyx.com',
@@ -52,5 +57,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       from: env.EMAIL_FROM || 'Gametronyx <noreply@gametronyx.com>',
       replyTo: (env.EMAIL_REPLY_TO || '').trim(),
     },
+    proto: env.PROTO_HOST?.trim()
+      ? { host: env.PROTO_HOST.trim(), githubOwnerId: (env.PROTO_GITHUB_OWNER_ID || DEFAULT_GITHUB_OWNER_ID).trim() }
+      : null,
   };
 }
