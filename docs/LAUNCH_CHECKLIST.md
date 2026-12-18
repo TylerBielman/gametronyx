@@ -302,9 +302,12 @@ How it works: DESIGN §18. The game's own repo uploads its builds (docs/PROTOTYP
    certificate and switches the site on. Or do it yourself: GitHub → TylerBielman/gametronyx → **Actions** →
    **Deploy leaderboard server** → **Run workflow** → **Run workflow**.
 
-### J2. Password
+### J2. Password and upload key
 1. gametronyx.com → **Admin** → **Prototypes**.
 2. Type a password (at least 8 characters) and tap **Save password**.
+3. Under **Upload keys**, type `My PC`, tap **Make a key**, then **Copy key**.
+4. Paste it into the game's Claude session with: "Save this as my Gametronyx upload key." It's how that session
+   publishes builds without using GitHub Actions minutes.
 
 ### J3. Share
 Send your partner the prototype's link (it's on the same tab once the game has uploaded a build, for example

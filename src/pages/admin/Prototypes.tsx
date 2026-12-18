@@ -13,6 +13,8 @@ export default function Prototypes() {
   const { data, error, reload, token } = useAdmin((t) => protoAdmin.get(t));
   const { busy, note, run } = useAction();
   const [password, setPassword] = useState('');
+  const [label, setLabel] = useState('');
+  const [newKey, setNewKey] = useState<string | null>(null);
 
   if (error)
     return (
@@ -82,11 +84,68 @@ export default function Prototypes() {
         </p>
       </Panel>
 
+      <Panel className="mb-6">
+        <h2 className="mb-2 font-display text-lg uppercase tracking-wide">Upload keys</h2>
+        <p className="mb-4 text-sm text-fg-2">
+          The game's Claude publishes builds from your PC with a key, so no GitHub Actions minutes are used. Make one, copy
+          it, and paste it to that Claude session to save. It's shown only once.
+        </p>
+        {newKey && (
+          <div className="mb-4 border-l-4 border-ok bg-casing px-4 py-3 text-sm">
+            <p className="mb-2 font-bold">Copy this key now. It won't be shown again:</p>
+            <code className="block select-all break-all font-mono text-xs">{newKey}</code>
+            <button type="button" className="btn mt-3" onClick={() => void navigator.clipboard?.writeText(newKey)}>
+              Copy key
+            </button>
+          </div>
+        )}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!token) return;
+            run(async () => setNewKey((await protoAdmin.makeKey(token, label.trim())).key), 'Key made.').then((ok) => {
+              if (ok) {
+                setLabel('');
+                reload();
+              }
+            });
+          }}
+        >
+          <Field label="Name for the key" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="My PC" maxLength={40} hint="Just for you, so you know which key is which." />
+          <button type="submit" className="btn primary" disabled={busy}>
+            Make a key
+          </button>
+        </form>
+        {data.keys.length > 0 && (
+          <ul className="mt-5 space-y-2 text-sm">
+            {data.keys.map((k) => (
+              <li key={k.id} className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong>{k.label}</strong>
+                  <span className="text-fg-3"> · made {when(k.created_at)} · {k.last_used_at ? `last used ${when(k.last_used_at)}` : 'not used yet'}</span>
+                </span>
+                <button
+                  type="button"
+                  className="underline"
+                  disabled={busy}
+                  onClick={() =>
+                    window.confirm(`Revoke “${k.label}”? Publishing with it stops working.`) &&
+                    act((t) => protoAdmin.revokeKey(t, k.id), `“${k.label}” is revoked.`)
+                  }
+                >
+                  Revoke
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
       <h2 className="mb-3 font-display text-lg uppercase tracking-wide">Prototypes</h2>
       {data.protos.length === 0 && (
         <Panel className="mb-6">
           <p className="text-sm text-fg-2">
-            None yet. A prototype appears here the first time its game repo uploads a build (docs/PROTOTYPES.md in the gametronyx repo).
+            None yet. A prototype appears here the first time its game publishes a build (docs/PROTOTYPES.md in the gametronyx repo).
           </p>
         </Panel>
       )}

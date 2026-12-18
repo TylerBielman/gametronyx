@@ -310,6 +310,20 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
       CREATE UNIQUE INDEX proto_versions_slug ON proto_versions (slug, version);
     `);
   },
+  // 11: upload keys for prototypes (Tyler, 2026-12-17, U40): builds are published from Tyler's PC with a key made in
+  // Admin → Prototypes, so the game's repo spends no GitHub Actions minutes. Stored hashed; revoked keys are kept.
+  (db) => {
+    db.exec(`
+      CREATE TABLE proto_keys (
+        id INTEGER PRIMARY KEY,
+        label TEXT NOT NULL,
+        hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        revoked_at TEXT
+      );
+    `);
+  },
 ];
 
 /** The first TestFlight instructions (Tyler, 2026-12-15): editable in Admin → Card Clash → Builds. */

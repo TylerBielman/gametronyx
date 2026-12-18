@@ -723,15 +723,20 @@ head to head in the browser. The games are built in their own repos. The game-si
 - **Password**: one master password for every prototype, at least 8 characters, shown as typed so Tyler can copy it
   into a message. Saving a new one signs everyone out. **Sign everyone out** does that without changing it. Stored
   as a scrypt hash only (A85).
+- **Upload keys**: make one (with a name like "My PC"), copy it from the one-time box, revoke one.
 - Each prototype: its link, build number, upload time, size, commit and repo, who's in a match right now, and
   **Hide**/**Show** and **Delete** (which removes its builds and frees the slug).
 - Before DNS is in, the tab says proto.gametronyx.com isn't answering.
 
 ### 18.3 Uploads
-- A GitHub Actions run in the game's repo posts the build as a `.tar.gz` to `POST /api/upload/<slug>` with a **GitHub
-  OIDC token** (audience `https://proto.gametronyx.com`). The server checks GitHub's signature and that the repo's
-  owner is TylerBielman (owner id 5009654, `PROTO_GITHUB_OWNER_ID`). No secret exists anywhere (A87).
-- The first repo to upload a slug owns it (by repo id). Others get 409 until it's deleted.
+- **Upload keys (U40):** the game's Claude publishes from Tyler's PC with `publish.mjs`, which posts the build as a
+  `.tar.gz` to `POST /api/upload/<slug>` with a key from **Admin → Prototypes → Upload keys**. A key is `gtxk_…`,
+  shown once, stored as a SHA-256 hash, and lives on Tyler's PC in `~/.gametronyx/proto-key`. It can publish any slug.
+  Revoking it stops it at once, and admin shows when each key was last used. No GitHub Actions minutes are spent
+  (A91).
+- Also accepted, but not the default: a **GitHub OIDC token** from an Actions run in a repo owned by TylerBielman
+  (owner id 5009654, `PROTO_GITHUB_OWNER_ID`) (A87). Such a repo owns the slug it first uploads, and other repos get
+  409.
 - The server unpacks only plain files, refuses `..` and absolute paths, steps into a single top folder, and needs
   `index.html` at the root. Limits: 200 MB upload, 500 MB and 5,000 files unpacked, 30 uploads an hour per repo. It
   keeps the newest 3 builds in `data/protos/<slug>/<n>/`, and the newest is live (A88).

@@ -221,6 +221,41 @@ describe('uploads and builds', () => {
   });
 });
 
+describe('upload keys', () => {
+  const keyUpload = async (slug: string, key: string, files: Record<string, string> = { 'index.html': 'k' }) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/upload/${slug}?sha=abc1234`,
+      headers: { host: HOST, authorization: `Bearer ${key}`, 'content-type': 'application/gzip' },
+      payload: await tgz(files),
+    });
+
+  it('publishes with a key from admin, shown once and stored hashed, until it is revoked', async () => {
+    expect((await admin('POST', '/api/admin/keys', { label: 'My PC' }, 'ada')).statusCode).toBe(403);
+    const made = await admin('POST', '/api/admin/keys', { label: 'My PC' });
+    expect(made.statusCode).toBe(201);
+    const { id, key } = made.json() as { id: number; key: string };
+    expect(key).toMatch(/^gtxk_[\w-]{40,}$/);
+    expect(JSON.stringify(db.prepare('SELECT * FROM proto_keys').all())).not.toContain(key);
+
+    expect((await keyUpload('zones', 'gtxk_wrong')).statusCode).toBe(401);
+    const res = await keyUpload('zones', key);
+    expect(res.statusCode).toBe(201);
+    const listed = (await admin('GET', '/api/admin/protos')).json();
+    expect(listed.protos[0]).toMatchObject({ repo: 'upload key “My PC”', versions: [{ sha: 'abc1234' }] });
+    expect(listed.keys[0]).toMatchObject({ id, label: 'My PC' });
+    expect(listed.keys[0].last_used_at).not.toBeNull();
+
+    // A key may also update a prototype a repo uploaded.
+    await upload('other', { 'index.html': 'from actions' });
+    expect((await keyUpload('other', key)).statusCode).toBe(201);
+
+    expect((await admin('DELETE', `/api/admin/keys/${id}`)).statusCode).toBe(200);
+    expect((await keyUpload('zones', key)).statusCode).toBe(401);
+    expect((await admin('GET', '/api/admin/keys')).json()).toEqual([]);
+  });
+});
+
 describe('match relay', () => {
   class FakeSocket implements Socket {
     got: Record<string, unknown>[] = [];
