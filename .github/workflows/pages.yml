@@ -58,6 +58,18 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # nginx -t on the vhosts the go-live installs, with stand-in certificates (A93).
+      - name: Check nginx configs
+        run: |
+          docker run --rm -v "$PWD/deploy:/t:ro" nginx:alpine sh -ec '
+            apk add -q openssl >/dev/null
+            d=/etc/letsencrypt; mkdir -p $d/live/proto.gametronyx.com
+            openssl req -x509 -nodes -newkey rsa:2048 -subj /CN=x -keyout $d/live/proto.gametronyx.com/privkey.pem -out $d/live/proto.gametronyx.com/fullchain.pem 2>/dev/null
+            openssl dhparam -dsaparam -out $d/ssl-dhparams.pem 1024 2>/dev/null
+            echo "ssl_protocols TLSv1.2 TLSv1.3;" > $d/options-ssl-nginx.conf
+            for f in nginx-proto-gametronyx.conf nginx-proto-bootstrap.conf; do
+              cp /t/$f /etc/nginx/conf.d/default.conf; nginx -t
+            done'
 
   deploy:
     needs: build
