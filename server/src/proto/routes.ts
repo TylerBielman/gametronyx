@@ -65,9 +65,9 @@ export async function protoRoutes(app: FastifyInstance, o: ProtoRouteOptions) {
   await app.register(websocket, { options: { maxPayload: 256 * 1024 } });
 
   await app.register(async (scope) => {
-    scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 4096 }, (_req, body, done) =>
-      done(null, Object.fromEntries(new URLSearchParams(body as string))),
-    );
+    // The playtest routes already parse forms (as the raw string) on the box; /enter takes either.
+    if (!scope.hasContentTypeParser('application/x-www-form-urlencoded'))
+      scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 4096 }, (_req, body, done) => done(null, body));
     scope.addContentTypeParser(['application/gzip', 'application/x-gzip', 'application/octet-stream'], { parseAs: 'buffer', bodyLimit: MAX_UPLOAD }, (_req, body, done) =>
       done(null, body),
     );
@@ -88,8 +88,9 @@ export async function protoRoutes(app: FastifyInstance, o: ProtoRouteOptions) {
       return html(reply, 200, listPage({ name: me.name, protos }));
     });
 
-    scope.post<{ Body: Record<string, string> | undefined }>('/enter', C, async (request, reply) => {
-      const body = request.body ?? {};
+    scope.post<{ Body: string | Record<string, string> | undefined }>('/enter', C, async (request, reply) => {
+      const body: Record<string, string> =
+        typeof request.body === 'string' ? Object.fromEntries(new URLSearchParams(request.body)) : (request.body ?? {});
       const next = safeNext(body.next);
       const name = String(body.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 24);
       const ready = Boolean(store.settings().password_hash);
