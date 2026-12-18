@@ -10,6 +10,7 @@ import { openDb, type Db } from '../src/db.js';
 import { cleanPath } from '../src/proto/files.js';
 import type { Uploader, Verify } from '../src/proto/oidc.js';
 import { relay, type Socket } from '../src/proto/relay.js';
+import { playtestService } from '../src/playtest/service.js';
 import { safeNext } from '../src/proto/routes.js';
 
 const HOST = 'proto.gametronyx.com';
@@ -71,6 +72,24 @@ async function enter(password = 'cards-on-the-table', name = 'Sam') {
   const set = String(res.headers['set-cookie'] ?? '');
   return { res, cookie: set.split(';')[0] };
 }
+
+describe('alongside the rest of the server', () => {
+  it('starts with playtests and leaderboards on, as on the box', async () => {
+    const full = buildApp({
+      db,
+      accounts,
+      corsOrigins: [],
+      now,
+      playtest: playtestService(db, { site: 'https://gametronyx.com', api: 'https://scores.gametronyx.com' }, now),
+      proto: { host: HOST, dataDir: dir, verify },
+    });
+    await full.ready();
+    const res = await full.inject({ method: 'POST', url: '/enter', headers: { host: HOST, 'content-type': 'application/x-www-form-urlencoded' }, payload: 'name=Sam&password=x' });
+    expect(res.statusCode).toBe(403); // no password set yet, but the form was read
+    expect((await full.inject({ method: 'GET', url: '/api/leaderboards/health' })).statusCode).toBe(200);
+    await full.close();
+  });
+});
 
 describe('password', () => {
   it('is closed until Tyler sets a password', async () => {
