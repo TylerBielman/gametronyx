@@ -384,7 +384,7 @@ function BuildsEditor({ season, onChanged }: { season: AdminSeason; onChanged: (
       <TextArea label="iPhone: TestFlight steps" value={f.ios_note} rows={12} maxLength={3000} onChange={set('ios_note')} />
       <Field
         label="Android link"
-        hint="A Google Play testing link or a download. Empty: Android players are told it's coming."
+        hint="A Google Play testing link or a download. A Google Drive link needs General access set to Anyone with the link: a Hotmail or other non-Google address can't open a folder shared only with it (U41). Empty: Android players are told it's coming."
         placeholder="https://…"
         value={f.android_url}
         onChange={set('android_url')}
