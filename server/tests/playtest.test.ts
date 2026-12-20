@@ -148,6 +148,48 @@ describe('the invite email', () => {
     expect((await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 0 })).statusCode).toBe(400);
   });
 
+  it('can go to just one person, leaving everyone else due for the group send (A94)', async () => {
+    await addPeople('Sam Lee <sam@example.test>\nJack O <jack@example.test>\nbo@example.test');
+    const people = (await call('GET', `${A}/people`, 'tyler')).json() as { id: number; email: string }[];
+    const jack = people.find((p) => p.email === 'jack@example.test')!;
+    expect((await call('POST', `${A}/people/${jack.id}/send`, 'ada', { kind: 'invite' })).statusCode).toBe(403);
+    expect((await call('POST', `${A}/people/${jack.id}/send`, 'tyler', { kind: 'nope' })).statusCode).toBe(400);
+    expect((await call('POST', `${A}/people/9999/send`, 'tyler', { kind: 'invite' })).statusCode).toBe(404);
+
+    const res = await call('POST', `${A}/people/${jack.id}/send`, 'tyler', { kind: 'invite' });
+    expect(res.json()).toEqual({ ok: true, to: 'jack@example.test' });
+    const rows = outbox('season_invite');
+    expect(rows.map((r) => [r.to_email, r.bulk, r.text.split('\n')[0]])).toEqual([['jack@example.test', 0, 'Hi Jack,']]);
+    expect(rows[0].html).toContain('Pick my sessions</a>');
+    expect(JSON.parse(rows[0].headers!)['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+    expect((await call('GET', A, 'tyler')).json().stats).toMatchObject({ invite_due: 2, invited: 1 });
+
+    // The link signs Jack straight in, like the group email's.
+    const session = (await call('POST', `${S}/redeem`, null, { token: linkIn(rows[0], '/signin') })).json().session;
+    expect((await call('GET', `${S}/me`, session)).statusCode).toBe(200);
+
+    // Again gives a fresh link; the group send later skips Jack.
+    await call('POST', `${A}/people/${jack.id}/send`, 'tyler', { kind: 'invite' });
+    expect(outbox('season_invite')).toHaveLength(2);
+    expect((await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 2 })).json().queued).toBe(2);
+    expect(outbox('season_invite').map((r) => r.to_email)).toEqual(['jack@example.test', 'jack@example.test', 'sam@example.test', 'bo@example.test']);
+  });
+
+  it("won't send one to someone who unsubscribed, or after the season closes", async () => {
+    await addPeople('a@example.test\nb@example.test');
+    await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 2 });
+    const [a] = outbox('season_invite');
+    await call('POST', `${S}/unsubscribe`, null, { token: linkIn(a, '/unsubscribe') });
+    const people = (await call('GET', `${A}/people`, 'tyler')).json() as { id: number; email: string }[];
+    const id = (email: string) => people.find((p) => p.email === email)!.id;
+    const res = await call('POST', `${A}/people/${id('a@example.test')}/send`, 'tyler', { kind: 'invite' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().detail).toMatch(/unsubscribed/);
+    db.prepare(`UPDATE pt_seasons SET status = 'closed'`).run();
+    expect((await call('POST', `${A}/people/${id('b@example.test')}/send`, 'tyler', { kind: 'invite' })).statusCode).toBe(409);
+    expect(outbox('season_invite')).toHaveLength(2);
+  });
+
   it('carries the explainer video above the Pick my sessions button, which signs people straight in', async () => {
     expect((await call('PATCH', A, 'tyler', { video_url: 'http://insecure.example' })).statusCode).toBe(400);
     await call('PATCH', A, 'tyler', { video_url: 'https://youtu.be/abc123', video_label: 'Watch how Card Clash plays' });

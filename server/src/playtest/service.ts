@@ -1007,6 +1007,20 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       });
     },
 
+    /** One season email to one person on the list, for a trial run with one tester (A94). It goes again to someone
+     *  who already had it (a fresh link), and ahead of group mail, so a spent daily limit can't hold it back. */
+    sendOne(slug: string, id: number, kind: EmailKind) {
+      return tx(() => {
+        const s = season(slug);
+        if (s.status !== 'active') throw new PlaytestError(409, 'This playtest is closed.');
+        const p = db.prepare('SELECT * FROM pt_people WHERE id = ? AND season = ?').get(id, slug) as PersonRow | undefined;
+        if (!p) throw new PlaytestError(404, 'No such person.');
+        if (p.unsubscribed_at) throw new PlaytestError(409, `${p.email} unsubscribed, so they get no more season emails.`);
+        queueSeasonMail(s, kind, p, false);
+        return { ok: true, to: p.email };
+      });
+    },
+
     slots(slug: string) {
       const s = season(slug);
       return (db.prepare(`SELECT * FROM pt_slots WHERE season = ? AND status != 'cancelled' ORDER BY starts_at, id`).all(slug) as unknown as SlotRow[]).map(

@@ -159,6 +159,7 @@ function EmailEditor({ season, kind, title, what, due, onChanged }: {
         >
           {due === 0 ? 'Nobody is due this email' : `Send to ${people(due)}`}
         </button>
+        <p className="mt-2 text-sm text-fg-3">To send it to one person only, use Send playtest email beside them under People.</p>
       </div>
     </Panel>
   );
@@ -701,7 +702,7 @@ function personStatus(m: SeasonPerson): string {
   return 'not emailed yet';
 }
 
-function People({ version, onChanged }: { version: number; onChanged: () => void }) {
+function People({ season, version, onChanged }: { season: AdminSeason; version: number; onChanged: () => void }) {
   const { data, reload, token } = useAdmin((t) => seasonAdmin.people(t, SLUG), [version]);
   const { busy, note, run } = useAction();
   const [q, setQ] = useState('');
@@ -730,21 +731,45 @@ function People({ version, onChanged }: { version: number; onChanged: () => void
                   {m.build_sent_at ? ' · build emailed' : ''}
                 </span>
               </span>
-              <button
-                type="button"
-                className="text-red-text underline"
-                disabled={busy}
-                onClick={() => {
-                  if (!token || !window.confirm(`Take ${m.email} off the list? Their bookings are cancelled too.`)) return;
-                  void run(async () => {
-                    await seasonAdmin.removePerson(token, SLUG, m.id);
-                    reload();
-                    onChanged();
-                  }, `Removed ${m.email}.`);
-                }}
-              >
-                Remove
-              </button>
+              <span className="flex flex-wrap gap-x-4 gap-y-1">
+                {/* Just this person (A94): a trial run with one tester, or a fresh link for someone who lost theirs. */}
+                {!m.unsubscribed_at && season.status === 'active' && (
+                  <button
+                    type="button"
+                    className="underline"
+                    disabled={busy}
+                    onClick={() => {
+                      const again = !!(m.invite_sent_at || m.signin_sent_at);
+                      const ask = again
+                        ? `Send the playtest email to ${m.email} again, with a fresh sign-in link? Nobody else gets it.`
+                        : `Send the playtest email to ${m.email} only? Nobody else gets it.`;
+                      if (!token || !window.confirm(ask)) return;
+                      void run(async () => {
+                        await seasonAdmin.sendOne(token, SLUG, m.id, 'invite');
+                        reload();
+                        onChanged();
+                      }, `Sending the playtest email to ${m.email}. It can take a minute.`);
+                    }}
+                  >
+                    {m.invite_sent_at || m.signin_sent_at ? 'Send it again' : 'Send playtest email'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="text-red-text underline"
+                  disabled={busy}
+                  onClick={() => {
+                    if (!token || !window.confirm(`Take ${m.email} off the list? Their bookings are cancelled too.`)) return;
+                    void run(async () => {
+                      await seasonAdmin.removePerson(token, SLUG, m.id);
+                      reload();
+                      onChanged();
+                    }, `Removed ${m.email}.`);
+                  }}
+                >
+                  Remove
+                </button>
+              </span>
             </li>
           ))}
         </ul>
@@ -801,7 +826,7 @@ export default function Season() {
       <Testflight season={season} version={version} onChanged={changed} />
       <NdaEditor season={season} onChanged={changed} />
       <SeasonSettings season={season} onChanged={changed} />
-      <People version={version} onChanged={changed} />
+      <People season={season} version={version} onChanged={changed} />
     </div>
   );
 }

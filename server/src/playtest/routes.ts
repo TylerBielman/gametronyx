@@ -157,6 +157,11 @@ export function playtestRoutes(app: FastifyInstance, { service, admin, now }: Pl
     return { ok: true };
   });
 
+  // Just this one person (A94), e.g. a trial run of the sign-up with one tester before the whole list.
+  app.post<{ Params: { slug: string; id: string } }>(`${A}/people/:id/send`, async (request, reply) =>
+    (await admin(request, reply)) ? service.sendOne(request.params.slug, idOf(request.params.id), kindOf(body(request).kind)) : reply,
+  );
+
   app.get<{ Params: { slug: string; kind: string } }>(`${A}/preview/:kind`, async (request, reply) => {
     if (!(await admin(request, reply))) return reply;
     const { slug, kind } = request.params;

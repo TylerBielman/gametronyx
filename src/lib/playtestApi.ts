@@ -259,6 +259,8 @@ export const seasonAdmin = {
     request<{ subject: string; html: string; text: string }>(`${A(slug)}/preview/${kind}`, { token: t, base }),
   test: (t: string, slug: string, kind: EmailKind | 'builds', to: string) =>
     request<{ ok: boolean; to: string }>(`${A(slug)}/test/${kind}`, { json: { to }, token: t, base }),
+  sendOne: (t: string, slug: string, id: number, kind: EmailKind) =>
+    request<{ ok: boolean; to: string }>(`${A(slug)}/people/${id}/send`, { json: { kind }, token: t, base }),
   send: (t: string, slug: string, kind: EmailKind, expected: number) =>
     request<{ queued: number; season: AdminSeason }>(`${A(slug)}/send`, { json: { kind, expected }, token: t, base }),
   testflight: (t: string, slug: string) => request<TestflightPerson[]>(`${A(slug)}/testflight`, { token: t, base }),
