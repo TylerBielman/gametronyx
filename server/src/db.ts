@@ -324,6 +324,11 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
       );
     `);
   },
+  // 12: times Tyler cancels are emailed together instead of one email each (Tyler, 2026-12-22, U42). cancel_owed is
+  // what the booking was ('confirmed' or 'waitlisted') until its cancellation email is queued, then null again.
+  (db) => {
+    db.exec('ALTER TABLE pt_signups ADD COLUMN cancel_owed TEXT');
+  },
 ];
 
 /** The first TestFlight instructions (Tyler, 2026-12-15): editable in Admin → Card Clash → Builds. */

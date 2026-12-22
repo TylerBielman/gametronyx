@@ -672,12 +672,12 @@ function Times({ version, onChanged }: { version: number; onChanged: () => void 
                     className="text-red-text underline"
                     disabled={busy}
                     onClick={() => {
-                      if (!token || !window.confirm('Cancel this time? Everyone booked gets an email.')) return;
+                      if (!token || !window.confirm('Cancel this time? Everyone booked gets an email. Cancel several in a row and each player gets one email for all of them.')) return;
                       void run(async () => {
                         await seasonAdmin.cancelSlot(token, SLUG, slot.id);
                         reload();
                         onChanged();
-                      }, 'Cancelled, and everyone booked was told.');
+                      }, 'Cancelled. Everyone booked is emailed about 5 minutes after your last cancel.');
                     }}
                   >
                     Cancel
