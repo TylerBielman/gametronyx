@@ -34,12 +34,13 @@ const backup = () => {
 backup();
 setInterval(backup, 6 * 60 * 60 * 1000).unref();
 
-// Playtest email: the 10-minute reminders, session summaries, build emails, the engineer's TestFlight list, then whatever is queued
+// Playtest email: the 10-minute reminders, session summaries, cancellations, build emails, the engineer's TestFlight list, then whatever is queued
 // (DESIGN §17).
 const mail = async () => {
   try {
     playtest.queueStartingSoon();
     playtest.queueSummaries();
+    playtest.queueCancellations();
     playtest.queueBuilds();
     playtest.queueTestflight();
     const sent = await sendDue(db, transport);

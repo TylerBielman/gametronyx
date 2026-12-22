@@ -459,6 +459,8 @@ describe('booking', () => {
 
     // Cancelling the time sends a calendar cancellation for the same event.
     await call('DELETE', `${A}/slots/${play}`, 'tyler');
+    clock += 5 * 60_000;
+    expect(playtest.queueCancellations()).toBe(1);
     const cancel = db.prepare(`SELECT attachments FROM pt_outbox WHERE kind = 'season_notice' ORDER BY id DESC LIMIT 1`).get() as { attachments: string };
     const cics = Buffer.from((JSON.parse(cancel.attachments) as { content: string }[])[0].content, 'base64').toString();
     expect(cics).toContain('METHOD:CANCEL');
@@ -481,6 +483,8 @@ describe('booking', () => {
     const roster = (await call('GET', `${A}/slots/${w}/roster`, 'tyler')).json();
     expect(roster).toEqual([expect.objectContaining({ email: 'a@example.test', discord_name: 'sam', status: 'confirmed' })]);
     expect((await call('DELETE', `${A}/slots/${w}`, 'tyler')).statusCode).toBe(200);
+    clock += 5 * 60_000;
+    playtest.queueCancellations();
     expect(outbox('season_notice').at(-1)!.subject).toMatch(/^Cancelled:/);
     expect((await call('GET', `${S}/me`, session)).json()).toMatchObject({ has_welcome: false, welcome_slots: [] });
   });
@@ -584,6 +588,85 @@ describe('the session summary (U38)', () => {
     const [mail] = outbox('season_booked');
     expect(mail.subject).toBe("You're on the waitlist: Card Clash playtest");
     expect(db.prepare('SELECT attachments FROM pt_outbox WHERE id = ?').get(mail.id)).toEqual({ attachments: null });
+  });
+});
+
+describe('times Tyler cancels (U42)', () => {
+  const notices = (email: string) => outbox('season_notice').filter((r) => r.to_email === email);
+  const files = (row: OutRow) =>
+    JSON.parse((db.prepare('SELECT attachments FROM pt_outbox WHERE id = ?').get(row.id) as { attachments: string | null }).attachments ?? '[]') as {
+      filename: string;
+      content: string;
+    }[];
+  async function booked(email: string, slots: number[]) {
+    const session = await signIn(email);
+    for (const id of slots) expect((await call('POST', `${S}/slots/${id}/book`, session)).statusCode).toBe(200);
+    db.prepare('UPDATE pt_people SET booked_mail_at = ? WHERE email = ?').run(now().toISOString(), email);
+    return session;
+  }
+  const cancel = async (id: number) => expect((await call('DELETE', `${A}/slots/${id}`, 'tyler')).statusCode).toBe(200);
+
+  it('go in one email each, 5 minutes after the last cancel, with what they still have booked', async () => {
+    const [one, two, full, kept] = [await slot('session', 48), await slot('session', 72), await slot('session', 96, 1), await slot('session', 120)];
+    await booked('b@example.test', [full]);
+    await booked('a@example.test', [two, one, full, kept]); // waitlisted on the full one
+    await cancel(two);
+    clock += 4 * 60_000;
+    await cancel(one);
+    clock += 4 * 60_000;
+    await cancel(full); // the wait is season-wide
+    clock += 4 * 60_000;
+    expect(playtest.queueCancellations()).toBe(0);
+    expect(outbox('season_notice')).toHaveLength(0);
+    clock += 60_000;
+    expect(playtest.queueCancellations()).toBe(2);
+    expect(playtest.queueCancellations()).toBe(0);
+
+    const [mail] = notices('a@example.test');
+    expect(notices('a@example.test')).toHaveLength(1);
+    expect(mail).toMatchObject({ subject: 'Cancelled: 3 Card Clash playtest sessions', bulk: 0 });
+    const [gone, left] = mail.text.split('You still have:');
+    // Soonest first, in the reader's zone (America/Chicago).
+    expect(gone).toMatch(/Monday, December 7 at 6:00 AM CST[^\n]*\nTuesday, December 8 at 6:00 AM CST[^\n]*\nWednesday, December 9 at 6:00 AM CST[^\n]*\(waitlist\)/);
+    expect(left).toContain('Thursday, December 10 at 6:00 AM CST');
+    expect(mail.text).toContain('Pick another time: https://gametronyx.com/playtest/card-clash');
+    // A calendar cancellation for each seat they held; the waitlisted time never had one.
+    expect(files(mail).map((f) => f.filename)).toEqual(['card-clash-cancelled-1.ics', 'card-clash-cancelled-2.ics']);
+    for (const f of files(mail)) expect(Buffer.from(f.content, 'base64').toString()).toContain('METHOD:CANCEL');
+
+    const [single] = notices('b@example.test');
+    expect(single.subject).toBe('Cancelled: Card Clash playtest session');
+    expect(single.text).not.toContain('You still have');
+    expect(files(single).map((f) => f.filename)).toEqual(['card-clash-cancelled.ics']);
+  });
+
+  it('goes straight away to someone whose cancelled time starts within 20 minutes; the others wait', async () => {
+    const [soon, later] = [await slot('session', 0.3), await slot('session', 72)];
+    await booked('a@example.test', [soon, later]);
+    await booked('b@example.test', [later]);
+    await cancel(later);
+    await cancel(soon);
+    expect(playtest.queueCancellations()).toBe(1);
+    expect(notices('a@example.test')[0].subject).toBe('Cancelled: 2 Card Clash playtest sessions');
+    expect(notices('b@example.test')).toHaveLength(0);
+    clock += 5 * 60_000;
+    expect(playtest.queueCancellations()).toBe(1);
+    expect(notices('b@example.test')).toHaveLength(1);
+  });
+
+  it('leaves out bookings the player dropped, times already started, and people since removed; still goes once the season is closed', async () => {
+    const [past, dropped, later] = [await slot('session', 1), await slot('session', 48), await slot('session', 72)];
+    const session = await booked('a@example.test', [past, dropped, later]);
+    await booked('b@example.test', [later]);
+    await call('DELETE', `${S}/slots/${dropped}/book`, session);
+    clock += 90 * 60_000;
+    for (const id of [past, dropped, later]) await cancel(id);
+    const b = db.prepare(`SELECT id FROM pt_people WHERE email = 'b@example.test'`).get() as { id: number };
+    expect((await call('DELETE', `${A}/people/${b.id}`, 'tyler')).statusCode).toBe(200);
+    db.prepare(`UPDATE pt_seasons SET status = 'closed'`).run();
+    clock += 5 * 60_000;
+    expect(playtest.queueCancellations()).toBe(1);
+    expect(outbox('season_notice').map((r) => [r.to_email, r.subject])).toEqual([['a@example.test', 'Cancelled: Card Clash playtest session']]);
   });
 });
 

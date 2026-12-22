@@ -114,6 +114,8 @@ interface SignupRow {
   promoted_at: string | null;
   cancelled_at: string | null;
   join_sent_at: string | null;
+  /** Set when Tyler cancels the time, to what the booking was, until the cancellation email is queued (U42). */
+  cancel_owed: 'confirmed' | 'waitlisted' | null;
 }
 
 export type EmailKind = 'invite' | 'signin';
@@ -127,6 +129,10 @@ export const BUILD_DELAY_MINUTES = 10;
 export const SUMMARY_QUIET_MINUTES = 5;
 /** ...or straight away if a time they picked starts within this long (A84). */
 export const SUMMARY_SOON_MINUTES = 20;
+/** Cancellation emails wait this long after Tyler's last cancel, so several go as one (Tyler, 2026-12-22, U42)... */
+export const CANCEL_QUIET_MINUTES = 5;
+/** ...or go straight away to anyone whose cancelled time starts within this long (A96). */
+export const CANCEL_SOON_MINUTES = 20;
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -372,17 +378,17 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     });
   }
 
-  function notify(s: SeasonRow, p: PersonRow, slot: SlotRow, subject: string, lead: string, ics: 'add' | 'cancel' | null = 'add') {
+  function notify(s: SeasonRow, p: PersonRow, slot: SlotRow, subject: string, lead: string, ics: 'add' | null = 'add') {
     enqueue(
       db,
       noticeMail(p.email, subject, p.name, [
         lead,
         `${slotLabel(s, slot)}\n${fmtWhen(slot, p.timezone)}, ${slot.duration_min} minutes`,
         discordFor(s, p) ? `Discord: ${discordFor(s, p)}` : '',
-        ics === 'cancel' ? '' : ndaLine(s, p),
+        ndaLine(s, p),
         ics === 'add' ? `Add it to your calendar: open the attached file, or ${calendarUrl(s, slot)}` : '',
         `Change or cancel: ${urls.site}/playtest/${s.slug}`,
-      ], ics ? [calendarFile(s, p, slot, ics === 'cancel')] : null),
+      ], ics ? [calendarFile(s, p, slot)] : null),
       'season_notice',
       iso(),
     );
@@ -548,6 +554,34 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       ),
     });
     return { mail, withBuild };
+  }
+
+  /** One email for every time Tyler cancelled on them, with what they still have booked and a calendar cancellation
+   *  for each seat they held (U42). */
+  function cancelledMail(s: SeasonRow, p: PersonRow, gone: (SlotRow & { cancel_owed: SignupRow['cancel_owed'] })[]): Mail {
+    const many = gone.length > 1;
+    const line = (slot: SlotRow, waiting: boolean) =>
+      `${slot.kind === 'welcome' ? `${slotLabel(s, slot)}: ` : ''}${fmtWhen(slot, p.timezone)}, ${slot.duration_min} minutes${waiting ? ' (waitlist)' : ''}`;
+    const held = gone.filter((slot) => slot.cancel_owed === 'confirmed');
+    const left = liveBookings(p.id);
+    const files = held.map((slot, i) =>
+      calendarFile(s, p, slot, true, held.length > 1 ? `${s.slug}-cancelled-${i + 1}.ics` : `${s.slug}-cancelled.ics`),
+    );
+    return noticeMail(
+      p.email,
+      many ? `Cancelled: ${gone.length} ${s.game_name} playtest sessions` : `Cancelled: ${slotLabel(s, gone[0])}`,
+      p.name,
+      [
+        many ? `Sorry, these ${gone.length} ${s.game_name} playtest sessions were cancelled:` : `Sorry, this ${s.game_name} playtest session was cancelled:`,
+        gone.map((slot) => line(slot, slot.cancel_owed === 'waitlisted')).join('\n'),
+        left.length ? `You still have:\n${left.map((slot) => line(slot, slot.signup_status === 'waitlisted')).join('\n')}` : '',
+        files.length
+          ? `If you added ${files.length > 1 ? 'them' : 'it'} to your calendar, delete ${files.length > 1 ? 'them' : 'it'} there or open the attached ${files.length > 1 ? 'files' : 'file'}.`
+          : '',
+        `Pick another time: ${urls.site}/playtest/${s.slug}`,
+      ],
+      files,
+    );
   }
 
   // --- what a playtester sees ----------------------------------------------------------------------------------
@@ -1067,7 +1101,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       });
     },
 
-    /** Cancel a time: everyone booked is told. */
+    /** Cancel a time. Everyone booked is told by queueCancellations(), in one email if Tyler cancels several (U42). */
     cancelSlot(slug: string, id: number) {
       tx(() => {
         const s = season(slug);
@@ -1075,10 +1109,9 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         if (slot.status === 'cancelled') return;
         db.prepare(`UPDATE pt_slots SET status = 'cancelled' WHERE id = ?`).run(slot.id);
         for (const g of db.prepare(`SELECT * FROM pt_signups WHERE slot_id = ? AND status IN ('confirmed', 'waitlisted')`).all(slot.id) as unknown as SignupRow[]) {
-          db.prepare(`UPDATE pt_signups SET status = 'cancelled', cancelled_at = ? WHERE id = ?`).run(iso(), g.id);
-          const p = personById(g.person_id);
-          if (p && slot.starts_at > iso())
-            notify(s, p, slot, `Cancelled: ${slotLabel(s, slot)}`, `Sorry, this time was cancelled. Pick another at ${urls.site}/playtest/${s.slug}`, g.status === 'confirmed' ? 'cancel' : null);
+          db.prepare(`UPDATE pt_signups SET status = 'cancelled', cancelled_at = ?, cancel_owed = ? WHERE id = ?`).run(
+            iso(), slot.starts_at > iso() ? g.status : null, g.id,
+          );
         }
       });
     },
@@ -1178,6 +1211,38 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
           enqueue(db, summary.mail, 'season_booked', iso());
           db.prepare('UPDATE pt_people SET booked_mail_at = ? WHERE id = ?').run(iso(), p.id);
           if (summary.withBuild) db.prepare('UPDATE pt_people SET build_sent_at = ? WHERE id = ?').run(iso(), p.id);
+          queued++;
+        });
+      }
+      return queued;
+    },
+
+    /** Every 30 seconds: one email per person for the times Tyler cancelled on them, once he's gone 5 minutes without
+     *  cancelling another, or sooner if one of theirs starts within 20 minutes (U42, A96). The wait is season-wide, so
+     *  a long run of cancels is still one email each. It goes even if the season has been closed since. */
+    queueCancellations() {
+      const at = now().getTime();
+      const rows = db
+        .prepare(
+          `SELECT g.id AS signup_id, g.person_id, g.cancel_owed, g.cancelled_at, s.* FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
+           WHERE g.cancel_owed IS NOT NULL ORDER BY g.person_id, s.starts_at, s.id`,
+        )
+        .all() as unknown as (SlotRow & { signup_id: number; person_id: number; cancel_owed: SignupRow['cancel_owed']; cancelled_at: string })[];
+      const settled = new Date(at - CANCEL_QUIET_MINUTES * 60_000).toISOString();
+      const soon = new Date(at + CANCEL_SOON_MINUTES * 60_000).toISOString();
+      const lastCancel = new Map<string, string>();
+      const byPerson = new Map<number, typeof rows>();
+      for (const row of rows) {
+        if (row.cancelled_at > (lastCancel.get(row.season) ?? '')) lastCancel.set(row.season, row.cancelled_at);
+        byPerson.set(row.person_id, [...(byPerson.get(row.person_id) ?? []), row]);
+      }
+      let queued = 0;
+      for (const [personId, gone] of byPerson) {
+        if (lastCancel.get(gone[0].season)! > settled && !gone.some((slot) => slot.starts_at <= soon)) continue;
+        tx(() => {
+          enqueue(db, cancelledMail(season(gone[0].season), personById(personId)!, gone), 'season_notice', iso());
+          const done = db.prepare('UPDATE pt_signups SET cancel_owed = NULL WHERE id = ?');
+          for (const slot of gone) done.run(slot.signup_id);
           queued++;
         });
       }
