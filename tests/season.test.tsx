@@ -267,3 +267,27 @@ describe('the season page', () => {
     expect(loadSession()).toBeNull();
   });
 });
+
+describe('the Apple ID box (#49, A97)', () => {
+  const show = (testflight_to: string | null) => {
+    saveSession({ season: 'card-clash', token: 'sess' });
+    const me = { name: 'Sam', email: 'sam@example.test', platforms: ['iphone'], discord_name: null, reminders: true, testflight_to };
+    mockApi([{ method: 'GET', path: '/playtest/me', body: page({ me }) }]);
+    renderAt('/playtest/card-clash', <Route path="/playtest/:slug" element={<PlaytestSeason />} />);
+    return screen.findByLabelText('Your Apple ID email (for TestFlight)');
+  };
+
+  it('says "Not saved yet" until an address is saved', async () => {
+    expect(await show(null)).toHaveValue('');
+    expect(screen.getByText(/^Not saved yet\. We can't add you/)).toBeInTheDocument();
+  });
+
+  it('says so again when a saved address is changed or emptied, and where the invite goes meanwhile', async () => {
+    const box = await show('sam@icloud.test');
+    expect(screen.queryByText(/^Not saved yet/)).not.toBeInTheDocument();
+    await userEvent.clear(box);
+    expect(screen.getByText(/^Not saved yet\. Until you save a new address, your invite goes to sam@icloud\.test\.$/)).toBeInTheDocument();
+    await userEvent.type(box, 'sam@icloud.test');
+    expect(screen.queryByText(/^Not saved yet/)).not.toBeInTheDocument();
+  });
+});
