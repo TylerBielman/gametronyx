@@ -100,6 +100,9 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
   const [platforms, setPlatforms] = useState<Platform[]>(page.me.platforms);
   const [discord, setDiscord] = useState(page.me.discord_name ?? '');
   const [tfTo, setTfTo] = useState(page.me.testflight_to ?? '');
+  const savedTo = page.me.testflight_to ?? '';
+  // Nothing saved yet, or the box no longer matches what is (including emptied).
+  const tfUnsaved = !savedTo || tfTo.trim() !== savedTo;
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -179,14 +182,18 @@ function AboutYou({ page, session, onSaved }: { page: SeasonPage; session: strin
               }}
               required
             />
-            <button type="submit" className="btn ghost" disabled={busy || tfTo.trim() === (page.me.testflight_to ?? '')}>
+            <button type="submit" className="btn ghost" disabled={busy || tfTo.trim() === savedTo}>
               Save
             </button>
           </div>
-          {!page.me.testflight_to && (
-            <p className="mt-2 text-sm text-amber">Not saved yet. We can't add you to TestFlight until you save it.</p>
+          {tfUnsaved && (
+            <p className="mt-2 text-sm font-semibold text-red-text">
+              {savedTo
+                ? `Not saved yet. Until you save a new address, your invite goes to ${savedTo}.`
+                : "Not saved yet. We can't add you to TestFlight until you save it."}
+            </p>
           )}
-          {page.me.testflight_listed && (
+          {page.me.testflight_listed && !tfUnsaved && (
             <p className="mt-2 text-sm text-ok">Sent to the team. Watch for an email from TestFlight.</p>
           )}
         </form>
