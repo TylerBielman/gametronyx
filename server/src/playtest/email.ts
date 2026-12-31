@@ -67,7 +67,7 @@ export interface SecondaryLink {
 }
 
 /** A plain, phone-friendly HTML email: heading, paragraphs, an optional secondary link (the video) and ONE main
- *  button. `footer` is trusted HTML. */
+ *  button. `times` are listed in a box above the button. `footer` is trusted HTML. */
 export function buttonHtml(
   heading: string,
   greeting: string,
@@ -76,6 +76,7 @@ export function buttonHtml(
   url: string,
   footer: string[],
   secondary: SecondaryLink | null = null,
+  times: string[] = [],
 ): string {
   const paras = [greeting, ...paragraphs(body)]
     .filter(Boolean)
@@ -91,6 +92,11 @@ export function buttonHtml(
     '<p style="margin:0 0 18px;font-size:12px;letter-spacing:2px;color:#57524a">GAMETRONYX</p>' +
     `<h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#262521">${escape(heading)}</h1>` +
     paras +
+    (times.length
+      ? '<div style="margin:0 0 20px;padding:14px 16px;border:1px solid #a9a18b;border-radius:8px;background:#f8f5ec">' +
+        times.map((t) => `<p style="margin:4px 0;font-size:16px;line-height:1.4;color:#262521;font-weight:bold">${escape(t)}</p>`).join('') +
+        '</div>'
+      : '') +
     (secondary
       ? '<p style="margin:0 0 20px;font-size:17px;line-height:1.5">' +
         `<a href="${escape(secondary.url)}" style="color:#bf3a1b;font-weight:bold;text-decoration:underline">&#9654; ${escape(secondary.label)}</a></p>`
@@ -127,6 +133,8 @@ export interface GroupMailInput {
   url: string;
   /** The explainer video, shown above the button. */
   secondary?: SecondaryLink | null;
+  /** Session times, listed above the button (the session invite, U43). */
+  times?: string[];
   /** The unsubscribe page and the one-click POST address; absent on a test send. */
   unsubscribe?: { page: string; post: string } | null;
 }
@@ -136,6 +144,7 @@ export function groupMail(m: GroupMailInput): Mail {
   const why = `You're getting this because Tyler added you to the ${m.season} list.`;
   const text =
     `${greeting(m.name)}\n\n${m.body.trim()}\n\n` +
+    (m.times?.length ? `${m.times.join('\n')}\n\n` : '') +
     (m.secondary ? `${m.secondary.label}: ${m.secondary.url}\n\n` : '') +
     `${m.button}: ${m.url}\n\n` +
     (m.unsubscribe ? `${why} Unsubscribe: ${m.unsubscribe.page}` : 'This is a test email.') +
@@ -148,7 +157,7 @@ export function groupMail(m: GroupMailInput): Mail {
     to: m.to,
     subject: m.subject,
     text,
-    html: buttonHtml(m.heading, greeting(m.name), m.body, m.button, m.url, footer, m.secondary ?? null),
+    html: buttonHtml(m.heading, greeting(m.name), m.body, m.button, m.url, footer, m.secondary ?? null, m.times ?? []),
     headers: m.unsubscribe
       ? { 'List-Unsubscribe': `<${m.unsubscribe.post}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }
       : null,
@@ -404,7 +413,7 @@ export function bulkDailyLimit(db: Db): number {
 let sending = false;
 
 /** Send what's due: transactional mail first, then bulk mail within the last-24-hours allowance (NDA copies and
- *  build emails ahead of the invites, so they don't wait days behind a big list). */
+ *  build emails and session invites ahead of the playtest email, so they don't wait days behind a big list). */
 export async function sendDue(
   db: Db,
   transport: Transport | null,
@@ -420,7 +429,7 @@ export async function sendDue(
       n <= 0
         ? []
         : (db
-            .prepare(`SELECT * FROM pt_outbox WHERE status = 'pending' AND bulk = ? AND send_after <= ? ORDER BY kind IN ('season_nda', 'season_builds') DESC, id LIMIT ?`)
+            .prepare(`SELECT * FROM pt_outbox WHERE status = 'pending' AND bulk = ? AND send_after <= ? ORDER BY kind IN ('season_nda', 'season_builds', 'season_sessions') DESC, id LIMIT ?`)
             .all(bulk, at, n) as unknown as OutboxRow[]);
     const rows = due(0, limit);
     const room = Math.min(limit - rows.length, bulkDailyLimit(db) - bulkSentLastDay(db, now()));

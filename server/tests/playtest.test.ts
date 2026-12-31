@@ -670,6 +670,133 @@ describe('times Tyler cancels (U42)', () => {
   });
 });
 
+describe('inviting chosen people to chosen sessions (U43)', () => {
+  const invite = (slot_ids: unknown, person_ids: unknown, again?: boolean) =>
+    call('POST', `${A}/session-invites`, 'tyler', { slot_ids, person_ids, again });
+  const idOf = async (email: string) =>
+    ((await call('GET', `${A}/people`, 'tyler')).json() as { id: number; email: string }[]).find((p) => p.email === email)!.id;
+  const seen = async (session: string) =>
+    ((await call('GET', `${S}/me`, session)).json() as { sessions: { id: number; invited: boolean }[] }).sessions.map((x) => [x.id, x.invited]);
+  const makePrivate = (id: number, on = true) => call('PATCH', `${A}/slots/${id}`, 'tyler', { invite_only: on });
+
+  it('emails only the people ticked, once each, with the ticked times and a button that signs them in', async () => {
+    await addPeople('Sam Lee <sam@example.test>\nbo@example.test\ncy@example.test');
+    const [one, two, three] = [await slot('session', 48), await slot('session', 24), await slot('session', 72)];
+    const res = await invite([one, two], [await idOf('sam@example.test'), await idOf('bo@example.test')]);
+    expect(res.json()).toEqual({ queued: 2 });
+    const rows = outbox('season_sessions');
+    expect(rows.map((r) => [r.to_email, r.bulk])).toEqual([['sam@example.test', 1], ['bo@example.test', 1]]);
+    expect(rows[0].text).toContain('Hi Sam,');
+    // Never signed in, so no known zone: the season's (Vancouver). Soonest first, and not the unticked one.
+    expect(rows[0].text).toMatch(/Sunday, December 6 at \d:00.AM \S+ \(UTC\u2212[78]\), 60 minutes\nMonday, December 7/);
+    expect(rows[0].text).not.toContain('December 8');
+    expect(rows[0].html).toContain('Monday, December 7');
+    expect(JSON.parse(rows[0].headers!)['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+    const redeemed = await call('POST', `${S}/redeem`, null, { token: linkIn(rows[0], '/signin'), timezone: 'America/Chicago' });
+    const { session } = redeemed.json() as { session: string };
+    await agreeNda(session);
+    expect(await seen(session)).toEqual([[two, true], [one, true], [three, false]]);
+    // It isn't the playtest email, so they're still due that one.
+    expect((await call('GET', A, 'tyler')).json().stats.invite_due).toBe(3);
+  });
+
+  it('hides an invite-only session from everyone else, and refuses their booking', async () => {
+    const sam = await signIn('sam@example.test');
+    const bo = await signIn('bo@example.test');
+    const open = await slot('session', 24);
+    const secret = await slot('session', 48);
+    expect((await makePrivate(secret)).json()).toMatchObject({ invite_only: true, invited_count: 0 });
+    await invite([secret], [await idOf('sam@example.test')]);
+    expect(await seen(sam)).toEqual([[open, false], [secret, true]]);
+    expect(await seen(bo)).toEqual([[open, false]]);
+    expect((await call('POST', `${S}/slots/${secret}/book`, bo)).statusCode).toBe(404);
+    expect((await call('POST', `${S}/slots/${secret}/book`, sam)).statusCode).toBe(200);
+    // Another edit leaves it private; opening it shows everyone.
+    expect((await call('PATCH', `${A}/slots/${secret}`, 'tyler', { capacity: 5 })).json().invite_only).toBe(true);
+    await makePrivate(secret, false);
+    expect((await seen(bo)).map(([id]) => id)).toEqual([open, secret]);
+  });
+
+  it('someone already booked keeps their seat when a session goes invite only', async () => {
+    const bo = await signIn('bo@example.test');
+    const id = await slot('session', 24);
+    await call('POST', `${S}/slots/${id}/book`, bo);
+    await makePrivate(id);
+    expect(await seen(bo)).toEqual([[id, false]]);
+    await call('DELETE', `${S}/slots/${id}/book`, bo);
+    expect(await seen(bo)).toEqual([]);
+  });
+
+  it('the NDA still comes first', async () => {
+    const sam = await signIn('sam@example.test', false);
+    const id = await slot('session', 24);
+    await makePrivate(id);
+    await invite([id], [await idOf('sam@example.test')]);
+    expect(await seen(sam)).toEqual([]);
+    expect((await call('POST', `${S}/slots/${id}/book`, sam)).statusCode).toBe(409);
+  });
+
+  it('a second send needs a clear yes, and shows who was invited and booked', async () => {
+    const sam = await signIn('sam@example.test');
+    const samId = await idOf('sam@example.test');
+    const id = await slot('session', 24);
+    await invite([id], [samId]);
+    expect((await invite([id], [samId])).statusCode).toBe(409);
+    expect(outbox('season_sessions')).toHaveLength(1);
+    await call('POST', `${S}/slots/${id}/book`, sam);
+    expect((await invite([id], [samId], true)).statusCode).toBe(200);
+    expect(outbox('season_sessions')[1].text).toContain("(you're booked)");
+    expect((await call('GET', `${A}/people`, 'tyler')).json()[0]).toMatchObject({ booked_slots: [id], invited_slots: [id] });
+    expect((await call('GET', `${A}/slots`, 'tyler')).json()[0]).toMatchObject({ invited_count: 1 });
+  });
+
+  it('is all or nothing: refuses unsubscribed people, past or cancelled sessions, empty ticks, and a closed season', async () => {
+    await addPeople('sam@example.test\nbo@example.test');
+    const [samId, boId] = [await idOf('sam@example.test'), await idOf('bo@example.test')];
+    const [ok, gone] = [await slot('session', 24), await slot('session', 48)];
+    const past = await slot('session', -2);
+    await call('DELETE', `${A}/slots/${gone}`, 'tyler');
+    db.prepare('UPDATE pt_people SET unsubscribed_at = ? WHERE id = ?').run(now().toISOString(), boId);
+    expect((await invite([ok], [samId, boId])).statusCode).toBe(409);
+    expect((await invite([ok, gone], [samId])).statusCode).toBe(409);
+    expect((await invite([past], [samId])).statusCode).toBe(409);
+    expect((await invite([], [samId])).statusCode).toBe(400);
+    expect((await invite([ok], [])).statusCode).toBe(400);
+    expect((await invite('all', [samId])).statusCode).toBe(400);
+    expect((await call('POST', `${A}/session-invites`, 'ada', { slot_ids: [ok], person_ids: [samId] })).statusCode).toBe(403);
+    await call('PATCH', A, 'tyler', { status: 'closed' });
+    expect((await invite([ok], [samId])).statusCode).toBe(409);
+    expect(outbox('season_sessions')).toEqual([]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM pt_slot_invites').get()).toEqual({ n: 0 });
+  });
+
+  it('previews and tests the wording, inviting nobody', async () => {
+    const id = await slot('session', 24);
+    await call('PATCH', A, 'tyler', { sessions_heading: 'Finals night' });
+    const preview = (await call('GET', `${A}/preview/sessions?slots=${id}`, 'tyler')).json();
+    expect(preview.html).toContain('Finals night');
+    expect(preview.html).toContain('December 6');
+    expect((await call('GET', `${A}/preview/sessions?slots=`, 'tyler')).json().text).toContain('the sessions you tick');
+    expect((await call('POST', `${A}/test/sessions`, 'tyler', { to: 'me@example.test', slot_ids: [id] })).statusCode).toBe(200);
+    expect(outbox('season_sessions_test')[0].subject).toMatch(/^\[Test\]/);
+    expect(outbox('season_sessions')).toEqual([]);
+  });
+
+  it('goes out ahead of a queued playtest email, inside the daily limit, and leaves with the person', async () => {
+    await addPeople('sam@example.test\nbo@example.test');
+    await call('PATCH', A, 'tyler', { bulk_daily_limit: 1 });
+    await call('POST', `${A}/send`, 'tyler', { kind: 'invite', expected: 2 });
+    const id = await slot('session', 24);
+    const samId = await idOf('sam@example.test');
+    await invite([id], [samId]);
+    const sent: Mail[] = [];
+    await sendDue(db, async (m) => (sent.push(m), 'x'), now, { bulkPauseMs: 0 });
+    expect(sent.map((m) => m.subject)).toEqual(["Card Clash: you're invited to a playtest session"]);
+    expect((await call('DELETE', `${A}/people/${samId}`, 'tyler')).statusCode).toBe(200);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM pt_slot_invites').get()).toEqual({ n: 0 });
+  });
+});
+
 describe('getting the build (U37)', () => {
   const builds = { builds_on: true, android_url: 'https://example.test/cc.apk', pc_url: 'https://example.test/cc-pc.zip' };
   const tick = () => {

@@ -37,6 +37,11 @@ export interface SeasonRow {
   signin_body: string;
   signin_button: string;
   signin_launched_at: string | null;
+  /** The invite to chosen sessions, sent to chosen people (U43). */
+  sessions_subject: string;
+  sessions_heading: string;
+  sessions_body: string;
+  sessions_button: string;
   video_url: string | null;
   video_label: string;
   /** What playtesters agree to before anything else; empty for no NDA. */
@@ -102,6 +107,8 @@ export interface SlotRow {
   channel: string | null;
   notes: string | null;
   status: 'open' | 'draft' | 'cancelled';
+  /** 1: only invited people (and anyone already booked) see and book it (U43). */
+  invite_only: number;
   created_at: string;
 }
 
@@ -272,6 +279,12 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       .get(slotId, personId) as SignupRow | undefined;
   }
 
+  const isInvited = (slotId: number, personId: number) =>
+    !!db.prepare('SELECT 1 FROM pt_slot_invites WHERE slot_id = ? AND person_id = ?').get(slotId, personId);
+  /** An invite-only session exists only for the people invited to it, and anyone who already has a seat (U43). */
+  const canSee = (slot: SlotRow, personId: number) =>
+    !slot.invite_only || isInvited(slot.id, personId) || !!liveSignup(slot.id, personId);
+
   function position(signup: SignupRow): number | null {
     if (signup.status !== 'waitlisted') return null;
     const row = db
@@ -296,6 +309,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       seats_left: Math.max(0, slot.capacity - confirmed),
       waitlist_count: c.waitlisted ?? 0,
       status: slot.status,
+      invited: !!personId && isInvited(slot.id, personId),
       my_signup: mine ? { id: mine.id, status: mine.status, position: position(mine), remind_4h: false } : null,
     };
   }
@@ -595,6 +609,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       s.status !== 'active'
         ? []
         : upcomingSlots(s.slug, kind)
+            .filter((slot) => canSee(slot, p.id))
             .map((slot) => slotOut(s, slot, p.id))
             // Someone who booked before the NDA existed can still see and cancel their own bookings.
             .filter((slot) => !locked || slot.my_signup);
@@ -634,6 +649,43 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       welcome_slots: slotsOf('welcome'),
       sessions: slotsOf('session'),
     };
+  }
+
+  // --- inviting chosen people to chosen sessions (U43) ---------------------------------------------------------
+
+  const sessionsCopy = (s: SeasonRow) => ({
+    subject: s.sessions_subject, heading: s.sessions_heading, body: s.sessions_body, button: s.sessions_button,
+  });
+
+  function idList(raw: unknown, max: number): number[] {
+    if (!Array.isArray(raw) || raw.length > max || raw.some((x) => !Number.isInteger(x) || x < 1))
+      throw new PlaytestError(400, 'Tick the sessions and people to invite.');
+    return [...new Set(raw as number[])];
+  }
+
+  /** The ticked sessions, soonest first; each has to be open and still to come. */
+  function invitable(s: SeasonRow, raw: unknown): SlotRow[] {
+    const slots = idList(raw, 100).map((id) => slotFor(s, id));
+    if (slots.some((slot) => slot.status !== 'open' || slot.starts_at <= iso()))
+      throw new PlaytestError(409, 'One of those sessions has started or was cancelled. Refresh and tick them again.');
+    return slots.sort((a, b) => a.starts_at.localeCompare(b.starts_at) || a.id - b.id);
+  }
+
+  /** One time in the invite. Someone who has never signed in has no known zone, so they get the season's (A98). */
+  function inviteLine(s: SeasonRow, slot: SlotRow, p: PersonRow | null): string {
+    const mine = p ? liveSignup(slot.id, p.id) : undefined;
+    const note = !mine ? '' : mine.status === 'confirmed' ? " (you're booked)" : " (you're on the waitlist)";
+    return `${fmtWhen(slot, p?.timezone ?? s.testflight_tz)}, ${slot.duration_min} minutes${note}`;
+  }
+
+  function sampleTimes(s: SeasonRow, slotIds: unknown): string[] {
+    const times = invitable(s, slotIds).map((slot) => inviteLine(s, slot, null));
+    return times.length ? times : ['(the sessions you tick are listed here)'];
+  }
+
+  function adminSlot(s: SeasonRow, slot: SlotRow) {
+    const { n } = db.prepare('SELECT COUNT(*) AS n FROM pt_slot_invites WHERE slot_id = ?').get(slot.id) as { n: number };
+    return { ...slotOut(s, slot, null), channel: slot.channel, notes: slot.notes, invite_only: !!slot.invite_only, invited_count: n };
   }
 
   const splitPlatforms = (raw: string) => raw.split(',').filter(Boolean);
@@ -768,6 +820,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         if (s.status !== 'active') throw new PlaytestError(409, 'This playtest has finished.');
         if (needsNda(s, p)) throw new PlaytestError(409, 'Agree to the playtest NDA first. Refresh the page to see it.');
         const slot = slotFor(s, slotId);
+        if (!canSee(slot, p.id)) throw new PlaytestError(404, 'No such session.');
         if (slot.status !== 'open' || slot.starts_at <= iso()) throw new PlaytestError(409, "That time isn't open any more.");
         const existing = liveSignup(slot.id, p.id);
         if (existing) return { slot: slotOut(s, slot, p.id), message: "You're already on that one." };
@@ -864,6 +917,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         name: 80, game_name: 80, dates: 80, pitch: 300, intro: 2000, nda_text: 8000,
         invite_subject: 150, invite_heading: 150, invite_body: 3000, invite_button: 40,
         signin_subject: 150, signin_heading: 150, signin_body: 3000, signin_button: 40,
+        sessions_subject: 150, sessions_heading: 150, sessions_body: 3000, sessions_button: 40,
         build_subject: 150, build_heading: 150, build_body: 3000, ios_note: 3000, android_note: 1500, pc_note: 1500,
       };
       const sets: string[] = [];
@@ -941,15 +995,27 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       const rows = db.prepare('SELECT * FROM pt_people WHERE season = ? ORDER BY id DESC').all(slug) as unknown as PersonRow[];
       const welcomeAt = new Map<number, string>();
       const sessions = new Map<number, number>();
+      const booked = new Map<number, number[]>();
       for (const r of db
         .prepare(
-          `SELECT g.person_id AS pid, s.kind AS kind, s.starts_at AS at FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
+          `SELECT g.person_id AS pid, s.id AS slot, s.kind AS kind, s.starts_at AS at FROM pt_signups g JOIN pt_slots s ON s.id = g.slot_id
            WHERE s.season = ? AND s.status != 'cancelled' AND g.status IN ('confirmed', 'waitlisted')`,
         )
-        .all(slug) as { pid: number; kind: string; at: string }[]) {
+        .all(slug) as { pid: number; slot: number; kind: string; at: string }[]) {
         if (r.kind === 'welcome') welcomeAt.set(r.pid, r.at);
-        else sessions.set(r.pid, (sessions.get(r.pid) ?? 0) + 1);
+        else {
+          sessions.set(r.pid, (sessions.get(r.pid) ?? 0) + 1);
+          booked.set(r.pid, [...(booked.get(r.pid) ?? []), r.slot]);
+        }
       }
+      const invited = new Map<number, number[]>();
+      for (const r of db
+        .prepare(
+          `SELECT i.person_id AS pid, i.slot_id AS slot FROM pt_slot_invites i JOIN pt_slots s ON s.id = i.slot_id
+           WHERE s.season = ? AND s.status != 'cancelled' ORDER BY s.starts_at, s.id`,
+        )
+        .all(slug) as { pid: number; slot: number }[])
+        invited.set(r.pid, [...(invited.get(r.pid) ?? []), r.slot]);
       return rows.map((r) => ({
         id: r.id,
         nda_agreed_at: agreement(r)?.agreed_at ?? null,
@@ -968,6 +1034,8 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         build_sent_at: r.build_sent_at,
         welcome_at: welcomeAt.get(r.id) ?? null,
         sessions: sessions.get(r.id) ?? 0,
+        booked_slots: booked.get(r.id) ?? [],
+        invited_slots: invited.get(r.id) ?? [],
       }));
     },
 
@@ -1055,10 +1123,69 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       });
     },
 
+    /** The session invite as a sample player would get it, with the ticked sessions (or a stand-in line). */
+    previewSessions(slug: string, slotIds: unknown) {
+      const s = season(slug);
+      const mail = groupMail({
+        to: 'you@example.com', name: 'Sam', season: s.name, ...sessionsCopy(s), url: urls.site,
+        times: sampleTimes(s, slotIds), unsubscribe: { page: `${urls.site}/unsubscribe`, post: urls.api },
+      });
+      return { subject: mail.subject, html: mail.html ?? '', text: mail.text };
+    },
+
+    sendSessionsTest(slug: string, slotIds: unknown, to: string) {
+      const s = season(slug);
+      const mail = groupMail({
+        to, name: null, season: s.name, ...sessionsCopy(s), url: `${urls.site}/playtest/${s.slug}`, times: sampleTimes(s, slotIds),
+      });
+      enqueue(db, { ...mail, subject: `[Test] ${mail.subject}` }, 'season_sessions_test', iso());
+      return { ok: true, to };
+    },
+
+    /** Invite the ticked people to the ticked sessions (U43): one email each, listing the times, whose button signs
+     *  them in. It's all or nothing: anyone or anything that can't be invited is an error Tyler sees. `again` is
+     *  needed when someone already has an invite to all of these, so a double tap can't email people twice. */
+    inviteToSessions(slug: string, slotIds: unknown, personIds: unknown, again: boolean) {
+      return tx(() => {
+        const s = season(slug);
+        if (s.status !== 'active') throw new PlaytestError(409, 'This playtest is closed.');
+        const slots = invitable(s, slotIds);
+        if (!slots.length) throw new PlaytestError(400, 'Tick at least one session.');
+        const ids = idList(personIds, 2000);
+        if (!ids.length) throw new PlaytestError(400, 'Tick at least one person.');
+        const people = ids.map((id) => {
+          const p = personById(id);
+          if (!p || p.season !== s.slug) throw new PlaytestError(409, 'Someone you ticked is no longer on the list. Refresh and try again.');
+          if (p.unsubscribed_at) throw new PlaytestError(409, `${p.email} unsubscribed, so they get no more season emails.`);
+          return p;
+        });
+        const had = people.filter((p) => slots.every((slot) => isInvited(slot.id, p.id))).length;
+        if (had && !again)
+          throw new PlaytestError(409, `${had} of them already ${had === 1 ? 'has' : 'have'} an invite to these sessions. Refresh, check and send again.`);
+        const invite = db.prepare(
+          'INSERT INTO pt_slot_invites (slot_id, person_id, invited_at) VALUES (?, ?, ?) ON CONFLICT (slot_id, person_id) DO UPDATE SET invited_at = excluded.invited_at',
+        );
+        for (const p of people) {
+          for (const slot of slots) invite.run(slot.id, p.id, iso());
+          enqueue(
+            db,
+            groupMail({
+              to: p.email, name: p.name, season: s.name, ...sessionsCopy(s), url: signinUrl(p, TTL.groupSignin),
+              times: slots.map((slot) => inviteLine(s, slot, p)), unsubscribe: unsubscribeLinks(p),
+            }),
+            'season_sessions',
+            iso(),
+            true,
+          );
+        }
+        return { queued: people.length };
+      });
+    },
+
     slots(slug: string) {
       const s = season(slug);
       return (db.prepare(`SELECT * FROM pt_slots WHERE season = ? AND status != 'cancelled' ORDER BY starts_at, id`).all(slug) as unknown as SlotRow[]).map(
-        (slot) => ({ ...slotOut(s, slot, null), channel: slot.channel, notes: slot.notes }),
+        (slot) => adminSlot(s, slot),
       );
     },
 
@@ -1078,10 +1205,12 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
         if (status !== 'open' && status !== 'draft') throw new PlaytestError(400, 'Status is open or draft.');
         const channel = body.channel === undefined ? (old?.channel ?? null) : String(body.channel ?? '').trim().slice(0, 100) || null;
         const notes = body.notes === undefined ? (old?.notes ?? null) : String(body.notes ?? '').trim().slice(0, 500) || null;
+        if (body.invite_only !== undefined && typeof body.invite_only !== 'boolean') throw new PlaytestError(400, 'Invite only is on or off.');
+        const inviteOnly = body.invite_only === undefined ? (old?.invite_only ?? 0) : body.invite_only ? 1 : 0;
         const start = new Date(startsAt).toISOString();
         if (old) {
-          db.prepare('UPDATE pt_slots SET kind = ?, starts_at = ?, duration_min = ?, capacity = ?, channel = ?, notes = ?, status = ? WHERE id = ?').run(
-            kind, start, duration, capacity, channel, notes, status, old.id,
+          db.prepare('UPDATE pt_slots SET kind = ?, starts_at = ?, duration_min = ?, capacity = ?, channel = ?, notes = ?, status = ?, invite_only = ? WHERE id = ?').run(
+            kind, start, duration, capacity, channel, notes, status, inviteOnly, old.id,
           );
           const slot = slotFor(s, old.id);
           if (old.starts_at !== start) {
@@ -1092,12 +1221,12 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
             }
           }
           promote(s, slot);
-          return { ...slotOut(s, slot, null), channel, notes };
+          return adminSlot(s, slot);
         }
         const result = db
-          .prepare('INSERT INTO pt_slots (season, kind, starts_at, duration_min, capacity, channel, notes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(s.slug, kind, start, duration, capacity, channel, notes, status, iso());
-        return { ...slotOut(s, slotFor(s, Number(result.lastInsertRowid)), null), channel, notes };
+          .prepare('INSERT INTO pt_slots (season, kind, starts_at, duration_min, capacity, channel, notes, status, invite_only, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(s.slug, kind, start, duration, capacity, channel, notes, status, inviteOnly, iso());
+        return adminSlot(s, slotFor(s, Number(result.lastInsertRowid)));
       });
     },
 
