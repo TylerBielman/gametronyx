@@ -673,7 +673,7 @@ Tyler's goal (2026-12-03): a playtest season for **Card Clash**, a mobile and PC
 
 There is **no Discord welcome** any more (U33 replaces U31's mandatory welcome). The server still supports one (`require_welcome`, slot kind `welcome`) but admin no longer offers it. The earlier "I'm in" page `/im-in` and the second sign-in email remain in the server for links already out, and are not used. Everyone on the list gets the playtest email, including anyone marked as having said yes (A80). Season pages show no **Log in** link in the header (A79).
 
-**Time zones (U35).** Session times are stored in UTC. Admin reads what Tyler types in his laptop's zone. The season page shows each viewer's device zone and names it with its offset ("America/Vancouver (UTC−7)"). Emails use the zone the reader's browser reported at sign-in, with its offset ("6:00 PM PDT (UTC−7)"), or UTC if unknown (session invites use the season's zone instead, A98). Calendar files and links are in UTC, so every calendar places them in its own zone.
+**Time zones (U35).** Session times are stored in UTC. Admin reads what Tyler types in his laptop's zone. The season page shows each viewer's device zone and names it with its offset ("America/Vancouver (UTC−7)"). Emails use the zone the reader's browser reported at sign-in, with its offset ("6:00 PM PDT (UTC−7)"), or UTC if unknown (session invites use the season's zone instead and say so, A98, A99). Calendar files and links are in UTC, so every calendar places them in its own zone.
 
 Signed out, the season page offers **"Email me a sign-in link"**. Only addresses on the season's list get one, and the page never says whether an address is on it.
 

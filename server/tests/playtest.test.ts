@@ -691,11 +691,19 @@ describe('inviting chosen people to chosen sessions (U43)', () => {
     expect(rows[0].text).toMatch(/Sunday, December 6 at \d:00.AM \S+ \(UTC\u2212[78]\), 60 minutes\nMonday, December 7/);
     expect(rows[0].text).not.toContain('December 8');
     expect(rows[0].html).toContain('Monday, December 7');
+    const note = 'Times are in Vancouver time. Tap the button to see them in yours.';
+    expect(rows[0].text).toContain(note);
+    expect(rows[0].html).toContain(note);
     expect(JSON.parse(rows[0].headers!)['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     const redeemed = await call('POST', `${S}/redeem`, null, { token: linkIn(rows[0], '/signin'), timezone: 'America/Chicago' });
     const { session } = redeemed.json() as { session: string };
     await agreeNda(session);
     expect(await seen(session)).toEqual([[two, true], [one, true], [three, false]]);
+    // Now their zone is known: their own time, and no note.
+    await invite([three], [await idOf('sam@example.test')]);
+    const later = outbox('season_sessions').at(-1)!;
+    expect(later.text).toContain('December 8 at 6:00');
+    expect(later.text + later.html).not.toContain('Vancouver');
     // It isn't the playtest email, so they're still due that one.
     expect((await call('GET', A, 'tyler')).json().stats.invite_due).toBe(3);
   });
