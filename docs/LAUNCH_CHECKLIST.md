@@ -283,6 +283,7 @@ What players see and how it works is in DESIGN §17. It runs on Gametronyx's own
 5. **iPhone · TestFlight**: type your engineer's email and tap **Save**. Lists go at 6am, 12pm, 4pm and 10pm Vancouver time, only when someone new has booked and given their Apple ID email; change the times on the same card. Let your engineer know to expect them: each has a CSV to import in App Store Connect (TestFlight → your external group → Testers → + → Import from CSV file). **Send … to the engineer now** sends the waiting ones straight away.
 6. **Add people**: paste the list.
 7. **Playtest email**: check the wording (the starting message says "phone or PC"; change it to phones if you haven't), **Preview**, **Send test** to yourself, tap both links in your inbox, then **Send to N people**.
+   - To invite only some people to particular times, use **Invite to sessions**: tick the sessions, tick the people, send. To hide a session from everyone else, tap **Make invite only** beside it under **Sessions** first (U43).
 8. Watch the counts at the top, the People list (NDA agreed, platforms, Discord names, sessions booked) and **Who** on each session.
 9. After Jan 2: untick **Season open**.
 

@@ -10,6 +10,8 @@ export type Platform = 'iphone' | 'android' | 'pc';
 
 export interface SeasonSlot extends Slot {
   kind: 'welcome' | 'session';
+  /** Tyler invited this player to this session (U43). */
+  invited?: boolean;
 }
 
 /** What a signed-in playtester sees on /playtest/:slug. */
@@ -132,6 +134,11 @@ export interface SeasonCopy {
   signin_heading: string;
   signin_body: string;
   signin_button: string;
+  /** The invite to chosen sessions (U43). */
+  sessions_subject: string;
+  sessions_heading: string;
+  sessions_body: string;
+  sessions_button: string;
 }
 
 export interface BuildSettings {
@@ -203,6 +210,9 @@ export interface SeasonPerson {
   build_sent_at: string | null;
   welcome_at: string | null;
   sessions: number;
+  /** Session ids they're booked (or waitlisted) on, and invited to (U43). */
+  booked_slots: number[];
+  invited_slots: number[];
 }
 
 export interface TestflightPerson {
@@ -218,6 +228,9 @@ export interface TestflightPerson {
 export interface AdminSlot extends SeasonSlot {
   channel: string | null;
   notes: string | null;
+  /** Only invited people see and book it (U43). */
+  invite_only: boolean;
+  invited_count: number;
 }
 
 export interface SlotInput {
@@ -228,6 +241,7 @@ export interface SlotInput {
   channel?: string | null;
   notes?: string | null;
   status?: 'open' | 'draft';
+  invite_only?: boolean;
 }
 
 export interface RosterEntry {
@@ -246,7 +260,13 @@ export const seasonAdmin = {
   season: (t: string, slug: string) => request<AdminSeason>(A(slug), { token: t, base }),
   update: (t: string, slug: string, patch: Partial<Omit<AdminSeason, 'stats' | 'email' | 'builds_on'>> & { builds_on?: boolean }) =>
     request<AdminSeason>(A(slug), { method: 'PATCH', json: patch, token: t, base }),
-  people: (t: string, slug: string) => request<SeasonPerson[]>(`${A(slug)}/people`, { token: t, base }),
+  // The site can go live moments before the server does: without the U43 fields, nobody is invited yet.
+  people: async (t: string, slug: string) =>
+    (await request<SeasonPerson[]>(`${A(slug)}/people`, { token: t, base })).map((m) => ({
+      ...m,
+      booked_slots: m.booked_slots ?? [],
+      invited_slots: m.invited_slots ?? [],
+    })),
   addPeople: (t: string, slug: string, text: string, interested: boolean) =>
     request<{ added: number; already: number; invalid: string[] }>(`${A(slug)}/people`, {
       json: { text, interested },
@@ -263,6 +283,13 @@ export const seasonAdmin = {
     request<{ ok: boolean; to: string }>(`${A(slug)}/people/${id}/send`, { json: { kind }, token: t, base }),
   send: (t: string, slug: string, kind: EmailKind, expected: number) =>
     request<{ queued: number; season: AdminSeason }>(`${A(slug)}/send`, { json: { kind, expected }, token: t, base }),
+  previewSessions: (t: string, slug: string, slotIds: number[]) =>
+    request<{ subject: string; html: string; text: string }>(`${A(slug)}/preview/sessions?slots=${slotIds.join(',')}`, { token: t, base }),
+  testSessions: (t: string, slug: string, slotIds: number[], to: string) =>
+    request<{ ok: boolean; to: string }>(`${A(slug)}/test/sessions`, { json: { to, slot_ids: slotIds }, token: t, base }),
+  /** `again`: some of them already have an invite to all of these sessions, and Tyler confirmed sending another. */
+  inviteToSessions: (t: string, slug: string, slotIds: number[], personIds: number[], again: boolean) =>
+    request<{ queued: number }>(`${A(slug)}/session-invites`, { json: { slot_ids: slotIds, person_ids: personIds, again }, token: t, base }),
   testflight: (t: string, slug: string) => request<TestflightPerson[]>(`${A(slug)}/testflight`, { token: t, base }),
   sendTestflight: (t: string, slug: string) =>
     request<{ sent: number; to: string }>(`${A(slug)}/testflight/send`, { method: 'POST', token: t, base }),

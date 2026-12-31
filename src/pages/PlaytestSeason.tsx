@@ -61,6 +61,7 @@ function SlotList({
         return (
           <li key={slot.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-field p-3">
             <div>
+              {slot.invited && !mine && <p className="text-xs font-semibold uppercase tracking-widest text-red-text">You're invited</p>}
               <p className="text-sm font-semibold text-fg">{dayLabel(slot.starts_at)}</p>
               <p className="font-mono text-sm text-fg">{timeRange(slot.starts_at, slot.ends_at)}</p>
               <p className="text-sm text-fg-2">

@@ -162,9 +162,17 @@ export function playtestRoutes(app: FastifyInstance, { service, admin, now }: Pl
     (await admin(request, reply)) ? service.sendOne(request.params.slug, idOf(request.params.id), kindOf(body(request).kind)) : reply,
   );
 
-  app.get<{ Params: { slug: string; kind: string } }>(`${A}/preview/:kind`, async (request, reply) => {
+  // Chosen people to chosen sessions (U43).
+  app.post<Slug>(`${A}/session-invites`, async (request, reply) => {
+    if (!(await admin(request, reply))) return reply;
+    const b = body(request);
+    return service.inviteToSessions(request.params.slug, b.slot_ids, b.person_ids, b.again === true);
+  });
+
+  app.get<{ Params: { slug: string; kind: string }; Querystring: { slots?: string } }>(`${A}/preview/:kind`, async (request, reply) => {
     if (!(await admin(request, reply))) return reply;
     const { slug, kind } = request.params;
+    if (kind === 'sessions') return service.previewSessions(slug, String(request.query.slots ?? '').split(',').filter(Boolean).map(Number));
     return kind === 'builds' ? service.previewBuilds(slug) : service.preview(slug, kindOf(kind));
   });
 
@@ -174,6 +182,7 @@ export function playtestRoutes(app: FastifyInstance, { service, admin, now }: Pl
     const to = String(body(request).to ?? '').trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to) || to.length > 254) return reply.code(400).send({ detail: 'Enter the address to send the test to.' });
     const { slug, kind } = request.params;
+    if (kind === 'sessions') return service.sendSessionsTest(slug, body(request).slot_ids ?? [], to);
     return kind === 'builds' ? service.sendBuildsTest(slug, to) : service.sendTest(slug, kindOf(kind), to);
   });
 

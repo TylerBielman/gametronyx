@@ -329,6 +329,30 @@ const MIGRATIONS: ((db: Db, now: string) => void)[] = [
   (db) => {
     db.exec('ALTER TABLE pt_signups ADD COLUMN cancel_owed TEXT');
   },
+  // 13: inviting chosen people to chosen sessions (Tyler, 2026-12-31, U43). An invite_only session is seen and booked
+  // only by people with a pt_slot_invites row (or a seat they already had). Existing sessions stay open to everyone.
+  (db) => {
+    db.exec(`
+      ALTER TABLE pt_slots ADD COLUMN invite_only INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE pt_seasons ADD COLUMN sessions_subject TEXT NOT NULL DEFAULT 'You''re invited to a playtest session';
+      ALTER TABLE pt_seasons ADD COLUMN sessions_heading TEXT NOT NULL DEFAULT 'You''re invited to play';
+      ALTER TABLE pt_seasons ADD COLUMN sessions_body TEXT NOT NULL DEFAULT '';
+      ALTER TABLE pt_seasons ADD COLUMN sessions_button TEXT NOT NULL DEFAULT 'Pick my sessions';
+      CREATE TABLE pt_slot_invites (
+        slot_id INTEGER NOT NULL REFERENCES pt_slots (id),
+        person_id INTEGER NOT NULL REFERENCES pt_people (id) ON DELETE CASCADE,
+        invited_at TEXT NOT NULL,
+        PRIMARY KEY (slot_id, person_id)
+      );
+      CREATE INDEX pt_slot_invites_person ON pt_slot_invites (person_id);
+    `);
+    db.prepare(`UPDATE pt_seasons SET sessions_subject = ?, sessions_heading = ?, sessions_body = ? WHERE slug = 'card-clash'`).run(
+      "Card Clash: you're invited to a playtest session",
+      "You're invited to play Card Clash",
+      "Tyler would like you at the Card Clash playtest sessions below. Tap the button and pick the ones that suit you. " +
+        'Seats are first come, first served.',
+    );
+  },
 ];
 
 /** The first TestFlight instructions (Tyler, 2026-12-15): editable in Admin → Card Clash → Builds. */
