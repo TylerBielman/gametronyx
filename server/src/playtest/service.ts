@@ -678,6 +678,10 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
     return `${fmtWhen(slot, p?.timezone ?? s.testflight_tz)}, ${slot.duration_min} minutes${note}`;
   }
 
+  /** Under the times when they're in the season's zone because we don't know the reader's yet (A99). */
+  const zoneNote = (s: SeasonRow, p: PersonRow | null) =>
+    p?.timezone ? '' : `Times are in ${zoneLabel(s.testflight_tz)} time. Tap the button to see them in yours.`;
+
   function sampleTimes(s: SeasonRow, slotIds: unknown): string[] {
     const times = invitable(s, slotIds).map((slot) => inviteLine(s, slot, null));
     return times.length ? times : ['(the sessions you tick are listed here)'];
@@ -1128,7 +1132,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       const s = season(slug);
       const mail = groupMail({
         to: 'you@example.com', name: 'Sam', season: s.name, ...sessionsCopy(s), url: urls.site,
-        times: sampleTimes(s, slotIds), unsubscribe: { page: `${urls.site}/unsubscribe`, post: urls.api },
+        times: sampleTimes(s, slotIds), timesNote: zoneNote(s, null), unsubscribe: { page: `${urls.site}/unsubscribe`, post: urls.api },
       });
       return { subject: mail.subject, html: mail.html ?? '', text: mail.text };
     },
@@ -1137,6 +1141,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
       const s = season(slug);
       const mail = groupMail({
         to, name: null, season: s.name, ...sessionsCopy(s), url: `${urls.site}/playtest/${s.slug}`, times: sampleTimes(s, slotIds),
+        timesNote: zoneNote(s, null),
       });
       enqueue(db, { ...mail, subject: `[Test] ${mail.subject}` }, 'season_sessions_test', iso());
       return { ok: true, to };
@@ -1171,7 +1176,7 @@ export function playtestService(db: Db, urls: Urls, now: () => Date = () => new 
             db,
             groupMail({
               to: p.email, name: p.name, season: s.name, ...sessionsCopy(s), url: signinUrl(p, TTL.groupSignin),
-              times: slots.map((slot) => inviteLine(s, slot, p)), unsubscribe: unsubscribeLinks(p),
+              times: slots.map((slot) => inviteLine(s, slot, p)), timesNote: zoneNote(s, p), unsubscribe: unsubscribeLinks(p),
             }),
             'season_sessions',
             iso(),

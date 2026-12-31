@@ -77,6 +77,7 @@ export function buttonHtml(
   footer: string[],
   secondary: SecondaryLink | null = null,
   times: string[] = [],
+  timesNote = '',
 ): string {
   const paras = [greeting, ...paragraphs(body)]
     .filter(Boolean)
@@ -95,6 +96,7 @@ export function buttonHtml(
     (times.length
       ? '<div style="margin:0 0 20px;padding:14px 16px;border:1px solid #a9a18b;border-radius:8px;background:#f8f5ec">' +
         times.map((t) => `<p style="margin:4px 0;font-size:16px;line-height:1.4;color:#262521;font-weight:bold">${escape(t)}</p>`).join('') +
+        (timesNote ? `<p style="margin:8px 0 2px;font-size:14px;line-height:1.4;color:#57524a">${escape(timesNote)}</p>` : '') +
         '</div>'
       : '') +
     (secondary
@@ -135,6 +137,8 @@ export interface GroupMailInput {
   secondary?: SecondaryLink | null;
   /** Session times, listed above the button (the session invite, U43). */
   times?: string[];
+  /** A line under the times, e.g. whose time zone they're in. */
+  timesNote?: string;
   /** The unsubscribe page and the one-click POST address; absent on a test send. */
   unsubscribe?: { page: string; post: string } | null;
 }
@@ -144,7 +148,7 @@ export function groupMail(m: GroupMailInput): Mail {
   const why = `You're getting this because Tyler added you to the ${m.season} list.`;
   const text =
     `${greeting(m.name)}\n\n${m.body.trim()}\n\n` +
-    (m.times?.length ? `${m.times.join('\n')}\n\n` : '') +
+    (m.times?.length ? `${m.times.join('\n')}\n\n${m.timesNote ? `${m.timesNote}\n\n` : ''}` : '') +
     (m.secondary ? `${m.secondary.label}: ${m.secondary.url}\n\n` : '') +
     `${m.button}: ${m.url}\n\n` +
     (m.unsubscribe ? `${why} Unsubscribe: ${m.unsubscribe.page}` : 'This is a test email.') +
@@ -157,7 +161,7 @@ export function groupMail(m: GroupMailInput): Mail {
     to: m.to,
     subject: m.subject,
     text,
-    html: buttonHtml(m.heading, greeting(m.name), m.body, m.button, m.url, footer, m.secondary ?? null, m.times ?? []),
+    html: buttonHtml(m.heading, greeting(m.name), m.body, m.button, m.url, footer, m.secondary ?? null, m.times ?? [], m.timesNote),
     headers: m.unsubscribe
       ? { 'List-Unsubscribe': `<${m.unsubscribe.post}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }
       : null,
